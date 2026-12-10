@@ -15,10 +15,15 @@ def _make_engine(url: str):
     kwargs = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
-    elif get_settings().is_serverless:
-        # Serverless instances freeze between requests; don't hold connections open.
-        # Use Neon's pooled connection string so pooling happens server-side.
-        kwargs = {"poolclass": NullPool}
+    else:
+        # Transaction-mode poolers (Supabase Supavisor, Neon's PgBouncer) don't support the
+        # server-side prepared statements psycopg creates automatically, so turn them off.
+        kwargs["connect_args"] = {"prepare_threshold": None}
+        if get_settings().is_serverless:
+            # Serverless instances freeze between requests; don't hold connections open.
+            # Pooling happens server-side through the provider's pooled connection string.
+            kwargs["poolclass"] = NullPool
+            kwargs.pop("pool_pre_ping")
     return create_engine(url, **kwargs)
 
 
