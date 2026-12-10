@@ -99,11 +99,14 @@ def _process(db: Session, etype: str, data: dict) -> str | None:
     return None
 
 
-@router.post("/v1/internal/cron", tags=["Webhooks & jobs"])
-def cron(x_cron_secret: str | None = Header(None, alias="X-Cron-Secret"), db: Session = Depends(get_db)):
-    """Called on a schedule (GitHub Actions, hourly): runs pay-day splits, retries pending payouts and
-    polls transfers still processing. Protected by a shared secret."""
+@router.api_route("/v1/internal/cron", methods=["GET", "POST"], tags=["Webhooks & jobs"])
+def cron(x_cron_secret: str | None = Header(None, alias="X-Cron-Secret"),
+         authorization: str | None = Header(None), db: Session = Depends(get_db)):
+    """Scheduled job (GitHub Actions every 30 min, plus Vercel Cron daily): runs due splits, retries
+    pending payouts and polls transfers still processing. Send the shared secret as `X-Cron-Secret`
+    or `Authorization: Bearer <secret>` (what Vercel Cron sends)."""
     expected = get_settings().cron_secret
-    if not expected or not x_cron_secret or not hmac.compare_digest(expected, x_cron_secret):
+    given = x_cron_secret or (authorization[7:] if authorization and authorization.startswith("Bearer ") else None)
+    if not expected or not given or not hmac.compare_digest(expected, given):
         raise AppError(401, "unauthorized", "Invalid cron secret")
     return run_scheduled(db, get_hepaid())
