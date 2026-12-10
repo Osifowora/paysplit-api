@@ -6,7 +6,7 @@ collection imported.
 
 | Time | Show | Say |
 |---|---|---|
-| 0:00 | `/docs` on the live URL | "PaySplit's backend: a documented REST API on Vercel with Supabase Postgres, HePaid for payments and Dojah for KYC. All amounts are kobo." |
+| 0:00 | `/docs` on the live URL | "PaySplit's backend: a documented REST API on Vercel with Neon Postgres, HePaid for payments and Dojah for KYC. All amounts are kobo." |
 | 0:20 | **Auth → Signup**, then **Me** | Tokens are saved automatically. Access tokens last 15 minutes and are tied to a session. |
 | 0:40 | **Collection account → POST** before KYC | Returns `kyc_required`: unverified users can't receive or disburse. |
 | 0:55 | **KYC → Identity** (BVN 22222222222), then **KYC → Status** | Tier 1, limits shown; the collection account was opened at HePaid with a real Wema account number. |
