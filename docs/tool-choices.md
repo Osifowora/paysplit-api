@@ -18,11 +18,12 @@ Considered: Django REST Framework (heavier and slower to set up for an API-only 
 
 ## Data
 
-**PostgreSQL (Neon, free tier)** in production, **SQLite** for local development and tests.
+**PostgreSQL (Supabase, free tier)** in production, **SQLite** for local development and tests.
 - A ledger needs real transactions, row locks (`SELECT … FOR UPDATE`) and unique constraints. Those are
   what stop double splits and double payouts. Postgres gives all three.
-- Neon is serverless Postgres with a built-in connection pooler, which fits a serverless API, and its free
-  tier is enough for this project.
+- Supabase hosts plain Postgres with a built-in connection pooler (Supavisor), which a serverless API
+  needs, plus a dashboard to inspect the ledger tables. Its free tier is enough for this project. We use
+  only the database, through the standard Postgres protocol, so the app isn't tied to Supabase.
 
 **SQLAlchemy 2.0** as the ORM: explicit transactions and savepoints, `with_for_update()` for locking, and
 the same models work on SQLite (tests) and Postgres (production).
@@ -64,7 +65,7 @@ password reset, KYC results, completed splits and failed or reversed transfers. 
 
 **Vercel (free Hobby plan)** hosts the API as a Python serverless function (`api/index.py`).
 - Free HTTPS, deploys from GitHub on every push, and preview URLs.
-- Serverless shaped some decisions. Connections aren't pooled in the process (Neon pools them). Emails
+- Serverless shaped some decisions. Connections aren't pooled in the process (Supabase's pooler does). Emails
   are sent inline. Any work cut short after a response is resumed by the scheduler, which is safe because
   every step is idempotent.
 

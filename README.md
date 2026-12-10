@@ -131,7 +131,7 @@ that the books balance.
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Postgres URL (Neon pooled URL on Vercel); SQLite by default locally |
+| `DATABASE_URL` | Postgres URL (Supabase transaction-pooler URL on Vercel); SQLite by default locally |
 | `JWT_SECRET` | Signs access tokens |
 | `FIELD_ENCRYPTION_KEY` | Fernet key that encrypts BVN/NIN |
 | `CRON_SECRET` | Shared secret for `/v1/internal/cron` (Vercel Cron sends it as a Bearer token) |
@@ -141,9 +141,11 @@ that the books balance.
 | `SMTP_*` | ZeptoMail SMTP settings |
 | `TIER1_DAILY_PAYOUT_LIMIT_KOBO`, `TIER2_DAILY_PAYOUT_LIMIT_KOBO` | Tier limits |
 
-## Deploy (Vercel + Neon)
+## Deploy (Vercel + Supabase)
 
-1. Create a free **Neon** Postgres database and copy its **pooled** connection string.
+1. Create a free **Supabase** project. Under **Connect**, copy the **Transaction pooler** connection
+   string (port `6543`), put your database password in it (URL-encode special characters) and add
+   `?sslmode=require`. Any Postgres works; use a pooled URL on serverless hosts.
 2. Import this repo in **Vercel**. `vercel.json` routes every path to the FastAPI app in `api/index.py`.
 3. Add the environment variables above in Vercel (Project → Settings → Environment Variables), with
    `APP_ENV=production`.
@@ -155,7 +157,7 @@ that the books balance.
    Action in `.github/workflows/cron.yml` calls the cron endpoint every 30 minutes. Set the repository
    secrets `PAYSPLIT_API_URL` and `PAYSPLIT_CRON_SECRET`.
 
-Serverless notes: database connections aren't pooled in-process (Neon pools them), emails are sent inline,
+Serverless notes: database connections aren't pooled in-process (Supabase's pooler does), prepared statements are off because transaction poolers don't support them, emails are sent inline,
 and anything cut short after a response (such as an automatic split started by a webhook) is resumed by
 the scheduler. This is safe because every step is idempotent.
 
