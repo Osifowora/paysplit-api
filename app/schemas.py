@@ -1,0 +1,400 @@
+"""Request/response models. All amounts are integer kobo (NGN x 100)."""
+import re
+from datetime import datetime
+from typing import Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+T = TypeVar("T")
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+class Message(BaseModel):
+    message: str
+
+
+# ---------------------------------------------------------------- auth
+
+def _strong(pw: str) -> str:
+    if len(pw) < 8 or not re.search(r"[A-Za-z]", pw) or not re.search(r"\d", pw):
+        raise ValueError("Password needs at least 8 characters, including a letter and a digit")
+    return pw
+
+
+class SignupIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str | None = Field(default=None, pattern=r"^\+?\d{10,14}$")
+
+    _pw = field_validator("password")(_strong)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=128)
+
+
+class RefreshIn(BaseModel):
+    refresh_token: str = Field(max_length=200)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    session_id: str
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(max_length=200)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    _pw = field_validator("new_password")(_strong)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    _pw = field_validator("new_password")(_strong)
+
+
+class SessionOut(ORM):
+    id: str
+    user_agent: str | None
+    ip: str | None
+    created_at: datetime
+    last_used_at: datetime
+    expires_at: datetime
+    current: bool = False
+
+
+class UserOut(ORM):
+    id: str
+    email: str
+    full_name: str
+    phone: str | None
+    kyc_tier: int
+    kyc_id_type: str | None
+    kyc_id_last4: str | None
+    pay_day: int | None
+    expected_income_kobo: int | None
+    auto_split_on_credit: bool
+    created_at: datetime
+
+
+class ProfileUpdateIn(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = Field(default=None, pattern=r"^\+?\d{10,14}$")
+
+
+class PayScheduleIn(BaseModel):
+    pay_day: int | None = Field(default=None, ge=1, le=28, description="Day of month (Lagos time) to run the split")
+    expected_income_kobo: int | None = Field(default=None, gt=0)
+    auto_split_on_credit: bool = True
+
+
+# ---------------------------------------------------------------- KYC
+
+class IdentityIn(BaseModel):
+    id_type: Literal["bvn", "nin"]
+    id_number: str = Field(pattern=r"^\d{11}$")
+
+
+class LivenessIn(BaseModel):
+    selfie_image: str = Field(min_length=100, max_length=8_000_000, description="Base64 JPEG (data URI allowed)")
+
+
+class KycStatusOut(BaseModel):
+    tier: int
+    id_type: str | None
+    id_last4: str | None
+    verified_name: str | None
+    can_receive: bool
+    can_disburse: bool
+    daily_payout_limit_kobo: int
+    next_step: str | None
+
+
+class KycCheckOut(ORM):
+    id: str
+    check_type: str
+    status: str
+    id_last4: str | None
+    summary: dict | None
+    failure_reason: str | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------------- wallets / accounts
+
+class WalletIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    target_kobo: int | None = Field(default=None, gt=0)
+
+
+class WalletUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    target_kobo: int | None = Field(default=None, gt=0)
+
+
+class WalletOut(ORM):
+    id: str
+    kind: str
+    name: str
+    target_kobo: int | None
+    provider_status: str
+    account_number: str | None
+    bank_name: str | None
+    account_name: str | None
+    failure_reason: str | None
+    balance_kobo: int = 0
+    created_at: datetime
+
+
+class ReconcileOut(BaseModel):
+    ledger_balance_kobo: int
+    provider_available_kobo: int | None
+    provider_in_transit_kobo: int | None
+    in_transit_kobo: int
+    matches: bool | None
+    note: str
+
+
+# ---------------------------------------------------------------- beneficiaries
+
+class BeneficiaryIn(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+    bank_code: str = Field(pattern=r"^\d{3,6}$")
+    account_number: str = Field(pattern=r"^\d{10}$")
+    account_name: str | None = Field(
+        default=None, max_length=200,
+        description="Only used in test mode when the provider cannot look the account up",
+    )
+
+
+class BeneficiaryUpdateIn(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+
+
+class BeneficiaryOut(ORM):
+    id: str
+    label: str
+    bank_code: str
+    bank_name: str | None
+    account_number: str
+    account_name: str
+    name_verified: bool
+    created_at: datetime
+
+
+class BankOut(BaseModel):
+    code: str
+    name: str
+
+
+# ---------------------------------------------------------------- rules
+
+class RuleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["fixed", "percentage"]
+    amount_kobo: int | None = Field(default=None, gt=0)
+    basis_points: int | None = Field(default=None, gt=0, le=10_000, description="1000 = 10%")
+    destination_type: Literal["beneficiary", "wallet"]
+    beneficiary_id: str | None = None
+    wallet_id: str | None = None
+    priority: int = Field(default=100, ge=0, le=10_000)
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if self.kind == "fixed" and (self.amount_kobo is None or self.basis_points is not None):
+            raise ValueError("A fixed rule needs amount_kobo and no basis_points")
+        if self.kind == "percentage" and (self.basis_points is None or self.amount_kobo is not None):
+            raise ValueError("A percentage rule needs basis_points and no amount_kobo")
+        if self.destination_type == "beneficiary" and (not self.beneficiary_id or self.wallet_id):
+            raise ValueError("A beneficiary rule needs beneficiary_id only")
+        if self.destination_type == "wallet" and (not self.wallet_id or self.beneficiary_id):
+            raise ValueError("A wallet rule needs wallet_id only")
+        return self
+
+
+class RuleOut(ORM):
+    id: str
+    name: str
+    kind: str
+    amount_kobo: int | None
+    basis_points: int | None
+    destination_type: str
+    beneficiary_id: str | None
+    wallet_id: str | None
+    priority: int
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class PreviewLine(BaseModel):
+    rule_id: str
+    rule_name: str
+    requested_kobo: int
+    amount_kobo: int
+    status: str
+    reason: str | None
+
+
+class PreviewOut(BaseModel):
+    base_kobo: int
+    allocated_kobo: int
+    remainder_kobo: int
+    lines: list[PreviewLine]
+
+
+# ---------------------------------------------------------------- cycles / money
+
+class PayoutOut(ORM):
+    id: str
+    cycle_id: str
+    rule_id: str
+    rule_name: str
+    destination_type: str
+    beneficiary_id: str | None
+    wallet_id: str | None
+    recipient: dict | None
+    amount_kobo: int
+    fee_kobo: int
+    status: str
+    reference: str
+    failure_reason: str | None
+    attempts: int
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class CycleOut(ORM):
+    id: str
+    period_key: str
+    trigger: str
+    status: str
+    base_kobo: int
+    allocated_kobo: int
+    remainder_kobo: int
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class CycleDetailOut(CycleOut):
+    payouts: list[PayoutOut]
+
+
+class PayInOut(ORM):
+    id: str
+    provider_reference: str
+    amount_kobo: int
+    sender_name: str | None
+    sender_account: str | None
+    cycle_id: str | None
+    received_at: datetime
+
+
+class LineOut(BaseModel):
+    account: str
+    account_name: str
+    amount_kobo: int
+    balance_after_kobo: int
+
+
+class TransactionOut(BaseModel):
+    id: str
+    reference: str
+    kind: str
+    description: str
+    amount_kobo: int = Field(description="Net effect on this user's money (collection + savings)")
+    cycle_id: str | None
+    payout_id: str | None
+    pay_in_id: str | None
+    created_at: datetime
+    lines: list[LineOut]
+
+
+class BalanceOut(BaseModel):
+    account: str
+    name: str
+    wallet_id: str | None
+    balance_kobo: int
+
+
+class BalancesOut(BaseModel):
+    currency: str = "NGN"
+    total_kobo: int
+    accounts: list[BalanceOut]
+
+
+class StatementLine(BaseModel):
+    date: datetime
+    reference: str
+    description: str
+    amount_kobo: int
+    balance_after_kobo: int
+
+
+class StatementOut(BaseModel):
+    account: str
+    name: str
+    from_date: datetime
+    to_date: datetime
+    opening_balance_kobo: int
+    closing_balance_kobo: int
+    total_in_kobo: int
+    total_out_kobo: int
+    lines: list[StatementLine]
+
+
+class ReceiptOut(BaseModel):
+    receipt_number: str
+    status: str
+    amount_kobo: int
+    fee_kobo: int
+    destination: dict | None
+    rule_name: str
+    cycle_id: str
+    created_at: datetime
+    completed_at: datetime | None
+    provider_reference: str
+    failure_reason: str | None
+
+
+class NotificationOut(ORM):
+    id: str
+    kind: str
+    title: str
+    body: str
+    data: dict | None
+    read_at: datetime | None
+    created_at: datetime
+
+
+class AuditOut(ORM):
+    id: str
+    action: str
+    target_type: str | None
+    target_id: str | None
+    ip: str | None
+    details: dict | None
+    created_at: datetime
