@@ -1,12 +1,10 @@
 import logging
-from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import models  # noqa: F401  (register tables)
 from app.config import get_settings
-from app.db import Base, engine
+from app.db import init_db
 from app.errors import install_error_handlers
 from app.routers import accounts, auth, kyc, money, profile, rules, webhooks
 
@@ -28,13 +26,10 @@ savings wallets → create rules → salary arrives in the collection account �
 (on credit and/or on your pay day) or on demand.
 """
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    Base.metadata.create_all(engine)
-    yield
+# Create tables at import: serverless platforms don't reliably run ASGI lifespan events.
+init_db()
 
-
-app = FastAPI(title="PaySplit API", version="1.0.0", description=DESCRIPTION, lifespan=lifespan)
+app = FastAPI(title="PaySplit API", version="1.0.0", description=DESCRIPTION)
 install_error_handlers(app)
 
 origins = [o.strip() for o in get_settings().cors_origins.split(",") if o.strip()]
