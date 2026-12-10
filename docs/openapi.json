@@ -723,7 +723,6 @@
     "/v1/collection-account": {
       "get": {
         "tags": [
-          "Accounts",
           "Collection account"
         ],
         "summary": "Get Collection Account",
@@ -749,7 +748,6 @@
       },
       "post": {
         "tags": [
-          "Accounts",
           "Collection account"
         ],
         "summary": "Open Collection Account",
@@ -777,7 +775,6 @@
     "/v1/collection-account/sync": {
       "post": {
         "tags": [
-          "Accounts",
           "Collection account"
         ],
         "summary": "Sync Collection",
@@ -809,7 +806,6 @@
     "/v1/collection-account/reconcile": {
       "get": {
         "tags": [
-          "Accounts",
           "Collection account"
         ],
         "summary": "Reconcile Collection",
@@ -837,7 +833,6 @@
     "/v1/wallets": {
       "get": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "List Wallets",
@@ -866,7 +861,6 @@
       },
       "post": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "Create Wallet",
@@ -914,7 +908,6 @@
     "/v1/wallets/{wallet_id}": {
       "get": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "Get Wallet",
@@ -960,7 +953,6 @@
       },
       "patch": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "Update Wallet",
@@ -1016,7 +1008,6 @@
       },
       "delete": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "Delete Wallet",
@@ -1058,7 +1049,6 @@
     "/v1/wallets/{wallet_id}/retry-provisioning": {
       "post": {
         "tags": [
-          "Accounts",
           "Wallets"
         ],
         "summary": "Retry Wallet",
@@ -1106,7 +1096,6 @@
     "/v1/banks": {
       "get": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "List Banks",
@@ -1138,7 +1127,6 @@
     "/v1/beneficiaries": {
       "get": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "List Beneficiaries",
@@ -1167,7 +1155,6 @@
       },
       "post": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "Create Beneficiary",
@@ -1215,7 +1202,6 @@
     "/v1/beneficiaries/{beneficiary_id}": {
       "get": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "Get Beneficiary",
@@ -1261,7 +1247,6 @@
       },
       "patch": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "Update Beneficiary",
@@ -1318,7 +1303,6 @@
       },
       "delete": {
         "tags": [
-          "Accounts",
           "Beneficiaries"
         ],
         "summary": "Delete Beneficiary",
@@ -2458,7 +2442,7 @@
           "Webhooks & jobs"
         ],
         "summary": "Cron",
-        "description": "Called on a schedule (GitHub Actions, hourly): runs pay-day splits, retries pending payouts and\npolls transfers still processing. Protected by a shared secret.",
+        "description": "Scheduled job (GitHub Actions every 30 min, plus Vercel Cron daily): runs due splits, retries\npending payouts and polls transfers still processing. Send the shared secret as `X-Cron-Secret`\nor `Authorization: Bearer <secret>` (what Vercel Cron sends).",
         "operationId": "cron_v1_internal_cron_post",
         "parameters": [
           {
@@ -2475,6 +2459,22 @@
                 }
               ],
               "title": "X-Cron-Secret"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
