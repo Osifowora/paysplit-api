@@ -27,7 +27,7 @@ from app.services.hepaid import HePaidError, get_hepaid
 from app.services.notify import audit
 from app.services.wallets import apply_provider_data, ensure_collection_wallet, get_collection_wallet, provision
 
-router = APIRouter(prefix="/v1", tags=["Accounts"])
+router = APIRouter(prefix="/v1")
 
 
 def _wallet_out(db: Session, w: Wallet) -> WalletOut:

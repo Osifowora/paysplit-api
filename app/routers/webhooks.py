@@ -99,7 +99,8 @@ def _process(db: Session, etype: str, data: dict) -> str | None:
     return None
 
 
-@router.api_route("/v1/internal/cron", methods=["GET", "POST"], tags=["Webhooks & jobs"])
+@router.post("/v1/internal/cron", tags=["Webhooks & jobs"])
+@router.get("/v1/internal/cron", include_in_schema=False)  # Vercel Cron uses GET
 def cron(x_cron_secret: str | None = Header(None, alias="X-Cron-Secret"),
          authorization: str | None = Header(None), db: Session = Depends(get_db)):
     """Scheduled job (GitHub Actions every 30 min, plus Vercel Cron daily): runs due splits, retries
