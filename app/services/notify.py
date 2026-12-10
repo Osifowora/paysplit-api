@@ -46,7 +46,10 @@ def send_email(to: str, subject: str, text: str) -> None:
     if sent_emails is not None:
         sent_emails.append({"to": to, "subject": subject, "text": text})
         return
-    _pool.submit(_send_now, to, subject, text)
+    if get_settings().is_serverless:
+        _send_now(to, subject, text)  # a background thread would be frozen with the function
+    else:
+        _pool.submit(_send_now, to, subject, text)
 
 
 def notify(db: Session, user: User, kind: str, title: str, body: str, data: dict | None = None,

@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta, timezone
 from functools import lru_cache
 
@@ -44,6 +45,11 @@ class Settings(BaseSettings):
     min_transfer_kobo: int = 100
     tier1_daily_payout_limit_kobo: int = 10_000_000  # NGN 100,000
     tier2_daily_payout_limit_kobo: int = 500_000_000  # NGN 5,000,000
+
+    @property
+    def is_serverless(self) -> bool:
+        """Running on Vercel: no work may continue after a response is sent."""
+        return bool(os.environ.get("VERCEL"))
 
     @property
     def is_production(self) -> bool:
