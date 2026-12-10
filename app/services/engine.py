@@ -29,6 +29,10 @@ log = logging.getLogger("paysplit.engine")
 ACTIVE_PAYOUT_STATES = ("pending", "processing", "succeeded")
 
 
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 def lagos_now() -> datetime:
     return datetime.now(LAGOS_TZ)
 
@@ -415,24 +419,24 @@ def run_scheduled(db: Session, hepaid: HePaidClient, now: datetime | None = None
                 report["errors"].append({"wallet_id": wallet.id, "code": e.code})
                 continue
             report["credits_found"] += len(found)
-            user = db.get(User, wallet.user_id)
-            if found and user.auto_split_on_credit:
-                try:
-                    run_cycle(db, hepaid, user, "credit", period_key_for(now))
-                    report["cycles_started"] += 1
-                except AppError as e:
-                    db.rollback()
-                    report["errors"].append({"user_id": user.id, "code": e.code})
 
+    # Users with income not yet split. Auto-split users are included too, so a split that was cut
+    # short (e.g. a serverless function frozen after answering a webhook) is picked up here.
+    started = utcnow()
     users = db.scalars(
-        select(User).join(PayIn, PayIn.user_id == User.id)
-        .where(User.pay_day.is_not(None), User.pay_day <= now.day, PayIn.cycle_id.is_(None))
-        .distinct()
+        select(User).join(PayIn, PayIn.user_id == User.id).where(PayIn.cycle_id.is_(None)).distinct()
     ).all()
     for user in users:
+        if user.auto_split_on_credit:
+            trigger = "credit"
+        elif user.pay_day and user.pay_day <= now.day:
+            trigger = "schedule"
+        else:
+            continue
         try:
-            run_cycle(db, hepaid, user, "schedule", period_key_for(now))
-            report["cycles_started"] += 1
+            cycle = run_cycle(db, hepaid, user, trigger, period_key_for(now))
+            if _aware(cycle.created_at) >= started:
+                report["cycles_started"] += 1
         except AppError as e:
             db.rollback()
             report["cycles_skipped"] += 1
