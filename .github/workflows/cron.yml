@@ -1,0 +1,22 @@
+name: PaySplit scheduler
+
+# Render's free tier sleeps, so the scheduler lives here: every 30 minutes it calls the API's
+# protected cron endpoint, which runs pay-day splits, retries pending payouts and polls transfers.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call cron endpoint
+        env:
+          API_URL: ${{ secrets.PAYSPLIT_API_URL }}
+          CRON_SECRET: ${{ secrets.PAYSPLIT_CRON_SECRET }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$CRON_SECRET" ]; then echo "Secrets not set; skipping"; exit 0; fi
+          curl --fail-with-body -sS --max-time 120 --retry 2 --retry-delay 20 \
+            -X POST "$API_URL/v1/internal/cron" -H "X-Cron-Secret: $CRON_SECRET"
