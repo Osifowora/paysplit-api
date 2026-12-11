@@ -104,6 +104,19 @@ minutes. Both call the same protected `/v1/internal/cron` endpoint, which runs d
 retries pending payouts and polls transfers still processing. Running a split twice is harmless by
 design, so overlapping triggers are safe.
 
+## Statements and receipts
+
+**fpdf2** for PDF statements and receipts: pure Python with no system libraries, so it runs inside Vercel's
+Python function. WeasyPrint or wkhtmltopdf produce nicer layouts, but they need native libraries that
+serverless images don't have. CSV statements use the standard `csv` module.
+
+## Admin access
+
+The admin API uses the same building blocks as customer auth (Argon2, JWT, server-side sessions), with its own
+table and token type, so a customer token can never reach an admin endpoint. There is no admin sign-up: admins
+come from an `ADMIN_BOOTSTRAP` variable that holds only password hashes. A hosted identity service with roles
+would suit a larger staff, but would add a second user store for a handful of operators.
+
 ## Testing and quality
 
 - **pytest** with FastAPI's `TestClient`: unit tests for the split engine (including a conservation
