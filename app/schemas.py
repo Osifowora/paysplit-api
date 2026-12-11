@@ -31,13 +31,28 @@ def _strong(pw: str) -> str:
     return pw
 
 
+_NAME = r"^[^\d@<>]{1,100}$"
+
+
 class SignupIn(BaseModel):
+    first_name: str = Field(min_length=1, max_length=100, pattern=_NAME)
+    last_name: str = Field(min_length=1, max_length=100, pattern=_NAME)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
-    full_name: str = Field(min_length=2, max_length=200)
-    phone: str | None = Field(default=None, pattern=r"^\+?\d{10,14}$")
+    password: str = Field(min_length=8, max_length=128,
+                          description="At least 8 characters, including a letter and a digit")
+    confirm_password: str = Field(max_length=128)
 
     _pw = field_validator("password")(_strong)
+
+    @model_validator(mode="after")
+    def _match(self):
+        if self.password != self.confirm_password:
+            raise ValueError("Password and confirm password do not match")
+        return self
+
+
+class EmailCodeIn(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$", description="The 6-digit code from the verification email")
 
 
 class LoginIn(BaseModel):
@@ -88,7 +103,11 @@ class SessionOut(ORM):
 class UserOut(ORM):
     id: str
     email: str
+    email_verified: bool
+    first_name: str | None
+    last_name: str | None
     full_name: str
+    country: str | None
     phone: str | None
     kyc_tier: int
     kyc_id_type: str | None
@@ -100,8 +119,44 @@ class UserOut(ORM):
 
 
 class ProfileUpdateIn(BaseModel):
-    full_name: str | None = Field(default=None, min_length=2, max_length=200)
-    phone: str | None = Field(default=None, pattern=r"^\+?\d{10,14}$")
+    first_name: str | None = Field(default=None, min_length=1, max_length=100, pattern=_NAME)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100, pattern=_NAME)
+    country: str | None = Field(default=None, pattern=r"^[A-Za-z]{2}$", description="See GET /v1/countries")
+    phone: str | None = Field(default=None, max_length=20,
+                              description="Validated for the country and stored as +<dial code><number>")
+
+
+class IdDocumentOut(BaseModel):
+    id_type: str
+    label: str
+    pattern: str
+    hint: str
+
+
+class CountryOut(BaseModel):
+    code: str
+    name: str
+    currency: str
+    dial_code: str
+    id_documents: list[IdDocumentOut] = Field(description="Choose one")
+    extra_fields: list[str] = Field(description="Further identity fields this jurisdiction needs")
+    liveness: Literal["required", "optional"]
+    verification_available: bool = Field(description="False: configured but not launched yet")
+
+
+class OnboardingStep(BaseModel):
+    key: Literal["email", "profile", "identity", "liveness", "salary_account", "salary_date", "destination", "rule"]
+    title: str
+    status: Literal["done", "todo", "blocked", "optional"]
+    action: str | None = Field(description="The endpoint that completes the step")
+
+
+class OnboardingOut(BaseModel):
+    complete: bool = Field(description="Every required step is done")
+    can_transact: bool = Field(description="Verified, with a salary account: financial actions are unlocked")
+    next_step: OnboardingStep | None
+    steps: list[OnboardingStep]
+    restricted_until_verified: list[str]
 
 
 class PayScheduleIn(BaseModel):
@@ -116,10 +171,10 @@ class PayScheduleIn(BaseModel):
 # ---------------------------------------------------------------- KYC
 
 class IdentityIn(BaseModel):
-    id_type: Literal["bvn", "nin"]
-    id_number: str = Field(pattern=r"^\d{11}$")
-    country: str = Field("NG", pattern=r"^[A-Za-z]{2}$",
-                         description="ISO country code; picks the regional verification provider")
+    id_type: str = Field(description="One of the country's id_documents (Nigeria: bvn or nin)")
+    id_number: str = Field(min_length=5, max_length=40)
+    country: str | None = Field(None, pattern=r"^[A-Za-z]{2}$",
+                                description="Optional; must match your profile country, which picks the provider")
 
 
 class LivenessIn(BaseModel):
@@ -127,6 +182,10 @@ class LivenessIn(BaseModel):
 
 
 class KycStatusOut(BaseModel):
+    status: Literal["not_started", "in_progress", "pending_review", "action_required", "approved", "rejected",
+                    "reverification_required"] = Field(
+        description="Overall KYC status. approved only once every mandatory check has passed")
+    country: str | None
     verification_status: Literal["pending", "in_review", "approved", "rejected"]
     liveness_status: Literal["pending", "in_review", "approved", "rejected"]
     tier: int
@@ -454,6 +513,7 @@ class CollectionDetails(BaseModel):
 
 
 class DashboardOut(BaseModel):
+    onboarding: OnboardingOut = Field(description="Setup prompts: what is left and what stays locked until verified")
     verification: DashboardVerification
     balances: BalancesOut
     collection_account: CollectionDetails | None

@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.routers.accounts import _wallet_out
 from app.routers.kyc import _status as kyc_status
+from app.routers.onboarding import onboarding_for
 from app.routers.money import _payout_statuses, _tx_out, _user_accounts, balances_for
 from app.schemas import (
     AuditOut,
@@ -77,6 +78,7 @@ def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_
     unread = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id,
                                                                  Notification.read_at.is_(None)))
     out = DashboardOut(
+        onboarding=onboarding_for(db, user),
         verification=DashboardVerification(
             verification_status=kyc.verification_status, liveness_status=kyc.liveness_status, tier=kyc.tier,
             daily_payout_limit_kobo=kyc.daily_payout_limit_kobo, used_today_kobo=payouts_used_today(db, user.id),
