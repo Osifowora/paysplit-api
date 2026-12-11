@@ -23,7 +23,7 @@ engine behind it (identity verification, the split engine, the money ledger, sch
    (beneficiary)    (beneficiary)     (savings wallet at HePaid)
 ```
 
-1. **Sign up** and **verify identity** (BVN or NIN via Dojah). Passing opens a dedicated **collection
+1. **Sign up** and **verify identity** (BVN or NIN via Prembly or Dojah). Passing opens a dedicated **collection
    account**: a HePaid wallet with its own NUBAN (Wema Bank in test mode), linked to the user's BVN/NIN.
 2. The user adds **beneficiaries** (bank accounts), **savings wallets** (also HePaid wallets) and **split
    rules**: a fixed amount or a percentage, sent to a beneficiary or a wallet, in priority order.
@@ -71,7 +71,7 @@ engine behind it (identity verification, the split engine, the money ledger, sch
 | Tier | Reached by | Can do |
 |---|---|---|
 | 0 | sign-up | set up rules and beneficiaries; **no collection account, no payouts** |
-| 1 | BVN or NIN verified (Dojah), name matches account | collection account, savings, beneficiary payouts up to NGN 100,000/day |
+| 1 | BVN or NIN verified (Prembly or Dojah), name matches account | collection account, savings, beneficiary payouts up to NGN 100,000/day |
 | 2 | tier 1 + selfie **liveness** + face match to the ID photo | payouts up to NGN 5,000,000/day |
 
 Payouts over the daily limit are skipped with reason `tier_limit`, and the money stays in the collection account.
@@ -137,6 +137,8 @@ that the books balance.
 | `CRON_SECRET` | Shared secret for `/v1/internal/cron` (Vercel Cron sends it as a Bearer token) |
 | `HEPAID_SECRET_KEY` | HePaid test secret key (`hp_test_sk_…`) |
 | `HEPAID_WEBHOOK_SECRET` | `whsec_…` secret of the HePaid webhook endpoint. Leave empty to use polling instead |
+| `KYC_PROVIDER` | `auto` (Prembly if its key is set, else Dojah), `prembly` or `dojah` |
+| `PREMBLY_API_KEY` | Prembly sandbox secret key (`test_sk_…`) |
 | `DOJAH_APP_ID`, `DOJAH_SECRET_KEY` | Dojah sandbox credentials |
 | `SMTP_*` | ZeptoMail SMTP settings |
 | `TIER1_DAILY_PAYOUT_LIMIT_KOBO`, `TIER2_DAILY_PAYOUT_LIMIT_KOBO` | Tier limits |

@@ -41,6 +41,14 @@ the same models work on SQLite (tests) and Postgres (production).
 
 ## Identity verification (KYC)
 
+The KYC flow talks to a small provider interface, so the provider is a setting (`KYC_PROVIDER`).
+
+**Prembly (formerly IdentityPass, sandbox)**: Nigerian KYC with BVN and NIN lookup, BVN/NIN-with-face
+match and passive liveness from a single selfie, behind one API key. Sandbox and live share one URL,
+and the key decides the mode. I added it because Dojah onboards companies through its sales team, and
+Prembly's sandbox was available straight away.
+
+
 **Dojah (sandbox)**: Nigerian KYC, suggested in the brief.
 - BVN and NIN lookup for tier 1, then a **selfie liveness check** plus a **face match** against the ID
   photo for tier 2. That covers "NIN/BVN + a liveness check".
