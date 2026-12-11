@@ -4,9 +4,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.db import init_db
+from app.services.admins import bootstrap_admins
 from app.errors import install_error_handlers
 from app.observability import install_request_logging, setup_logging, setup_sentry
-from app.routers import accounts, auth, kyc, money, onboarding, overview, profile, rules, webhooks
+from app.routers import accounts, admin, auth, kyc, money, onboarding, overview, profile, rules, webhooks
 
 setup_logging()
 setup_sentry()
@@ -29,6 +30,7 @@ savings wallets → create rules → salary arrives in the collection account �
 
 # Create tables at import: serverless platforms don't reliably run ASGI lifespan events.
 init_db()
+bootstrap_admins()
 
 app = FastAPI(title="PaySplit API", version="1.0.0", description=DESCRIPTION)
 install_error_handlers(app)
@@ -53,7 +55,7 @@ install_request_logging(app)  # added last, so it wraps everything and sees ever
 
 
 for r in (auth.router, onboarding.router, profile.router, overview.router, kyc.router, accounts.router, rules.router, money.router,
-          webhooks.router):
+          webhooks.router, admin.router):
     app.include_router(r)
 
 
