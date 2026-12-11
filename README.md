@@ -23,8 +23,9 @@ engine behind it (identity verification, the split engine, the money ledger, sch
    (beneficiary)    (beneficiary)     (savings wallet at HePaid)
 ```
 
-1. **Sign up** and **verify identity** (BVN or NIN via Prembly or Dojah). Passing opens a dedicated **collection
-   account**: a HePaid wallet with its own NUBAN (Wema Bank in test mode), linked to the user's BVN/NIN.
+1. **Sign up** and **verify identity** (BVN or NIN via Dojah, or Prembly). Passing opens a dedicated **collection
+   account**: a HePaid wallet with its own NUBAN (a partner bank such as Wema or Sterling in test mode), linked
+   to the user's BVN/NIN.
 2. The user adds **beneficiaries** (bank accounts), **savings wallets** (also HePaid wallets) and **split
    rules**: a fixed amount or a percentage, sent to a beneficiary or a wallet, in priority order.
 3. Salary arrives in the collection account. HePaid notifies us (signed webhook, or polling as a fallback),
@@ -32,10 +33,27 @@ engine behind it (identity verification, the split engine, the money ledger, sch
 4. The **split** runs automatically on the credit and/or on the user's pay day, or on demand. Payouts are
    funded **from the collection account itself**: transfers use it as `sourceWallet`, and savings are moved
    wallet-to-wallet. The user's external bank account is never debited.
-5. Every movement is written to a **double-entry ledger**; users get balances, history, receipts, CSV
-   statements, in-app notifications and emails.
+5. Every movement is written to a **double-entry ledger**; users get a dashboard, balances, filterable history,
+   receipts, CSV statements, in-app notifications, emails and a full data export.
 
 ## Design decisions
+
+### Provider-agnostic core
+Every third party sits behind a small **port** in `app/providers/base.py`; the split engine, ledger and
+scheduler only ever see the port and its normalised records, never a vendor client (a test enforces this).
+
+| Port | Methods | Adapters |
+|---|---|---|
+| `PaymentProvider` | `open_account`, `get_account`, `pay_in` (sandbox), `list_incoming_credits`, `transfer`, `move_to_wallet`, `get_transfer`, `verify_webhook`, `parse_webhook` | HePaid |
+| `VerificationProvider` | `lookup_identity`, `check_liveness` | Dojah (in use), Prembly |
+
+- A **region router** (`app/providers/registry.py`) picks the verification adapter from the user's country
+  (`NG` today; an international adapter such as Stripe Identity would register its countries there).
+- **Normalised statuses:** verification `pending | in_review | approved | rejected`; transfers
+  `pending | success | failed | reversed`, and payouts add `retrying` and `skipped`. Adapters map vendor
+  states (HePaid's `Processing`, `Succeeded`…) onto these.
+- Webhooks arrive at `/v1/webhooks/{provider}`; the adapter verifies the signature and turns the payload
+  into a normalised `ProviderEvent` (a credit or a transfer update).
 
 ### Money is exact
 - All amounts are **integer kobo** (`BIGINT`); percentages are **basis points** (1000 = 10%). No floats.
@@ -51,9 +69,12 @@ engine behind it (identity verification, the split engine, the money ledger, sch
   corrections are new entries. The sum of every line in the system is always 0 (tested).
 - Accounts per user: `collection`, `in_transit` (sent, awaiting the bank) and one `savings` account per
   wallet, plus system accounts `external` (outside world) and `fees`.
+- **Balances are derived, never stored:** an account's balance is the sum of its lines. Each line records the
+  running balance after it, computed while the account row is locked (`SELECT … FOR UPDATE`), so concurrent
+  posts to one account are serialised.
 - A payout first **reserves** its amount (collection → in transit). The provider's answer then
   **settles** it (in transit → external or savings) or **releases** it back (failed). Reversals and fees
-  get their own entries. Balances are locked (`SELECT … FOR UPDATE`) while posting.
+  get their own entries.
 - `GET /v1/collection-account/reconcile` compares our ledger with the balance HePaid holds.
 
 ### Never pay twice, never split twice
@@ -62,8 +83,10 @@ engine behind it (identity verification, the split engine, the money ledger, sch
 - **Manual splits** require an `Idempotency-Key` header; repeating the request returns the same cycle.
 - **Payouts:** each has a deterministic reference `ps.<cycle>.<rule>` that is also HePaid's
   `Idempotency-Key`. A retry replays the original request at HePaid instead of creating a new transfer.
-- **Unknown outcomes** (timeouts, 5xx, 429) leave the payout `pending`; the scheduler retries it with the
-  same key. Only definite answers move money in the ledger. Transfers still `processing` are polled.
+- **Unknown outcomes** (timeouts, 5xx, 429) mark the payout `retrying`; the scheduler sends it again with
+  the same key. Only definite answers move money in the ledger. Accepted transfers still `pending` are polled.
+- **Missed runs:** the scheduler splits when `pay day <= today`, so a pay day missed while the job was down is
+  caught up on the next run.
 - **Webhooks** are verified (HMAC-SHA256, constant-time compare, 5-minute timestamp window), stored by
   event id and processed once. Posting is idempotent too (`JournalEntry.reference` is unique).
 
@@ -71,7 +94,7 @@ engine behind it (identity verification, the split engine, the money ledger, sch
 | Tier | Reached by | Can do |
 |---|---|---|
 | 0 | sign-up | set up rules and beneficiaries; **no collection account, no payouts** |
-| 1 | BVN or NIN verified (Prembly or Dojah), name matches account | collection account, savings, beneficiary payouts up to NGN 100,000/day |
+| 1 | BVN or NIN verified (Dojah or Prembly), name matches account | collection account, savings, beneficiary payouts up to NGN 100,000/day |
 | 2 | tier 1 + selfie **liveness** + face match to the ID photo | payouts up to NGN 5,000,000/day |
 
 Payouts over the daily limit are skipped with reason `tier_limit`, and the money stays in the collection account.
@@ -86,10 +109,31 @@ Payouts over the daily limit are skipped with reason `tier_limit`, and the money
 - Sensitive actions (logins, KYC, beneficiary and rule changes, manual runs) are written to an **audit
   log** (`GET /v1/me/audit-log`).
 - Secrets come only from environment variables; `.env` is git-ignored and `.env.example` has placeholders.
+- **Privacy:** `GET /v1/me/export` downloads everything held about the user as JSON (ID numbers as last 4
+  digits only, no secrets). Logs mask emails and 10–11 digit numbers (accounts, BVN, NIN).
 
-### Notifications
-Income received, split completed (or finished with issues), transfer failed or reversed, and KYC results
-create in-app notifications (`/v1/notifications`) and transactional emails (ZeptoMail SMTP).
+### Notifications and email
+Each event creates an in-app notification (`/v1/notifications`) and an email (ZeptoMail SMTP):
+
+| Event | Kind |
+|---|---|
+| Verification approved / rejected | `kyc.verified`, `kyc.failed` |
+| Income received | `payin.received` |
+| Split executed, in full or with issues | `split.completed`, `split.finished_with_issues` |
+| Not enough income for every rule | `split.insufficient_funds` |
+| Transfer failed / retrying / reversed | `transfer.failed`, `transfer.retrying`, `transfer.reversed` |
+| Receipt for each completed payout | `payout.receipt` |
+| Split due tomorrow | `split.upcoming` |
+| Last month's summary (from the 1st) | `split.monthly_summary` |
+| Sign-in from a new device or network | `security.new_login` |
+
+Plus a welcome email at sign-up and password reset / changed emails.
+
+### Observability
+- **Structured JSON logs** with a request id on every line; each response carries `X-Request-ID`.
+- `GET /health` (process up) and `GET /health/ready` (database answers).
+- **Sentry** error tracking when `SENTRY_DSN` is set, with request bodies, headers and user data stripped.
+- Unhandled errors return `{"error": {"code": "internal_error", "details": {"request_id": ...}}}`.
 
 ## Run locally
 
@@ -141,6 +185,7 @@ that the books balance.
 | `PREMBLY_API_KEY` | Prembly sandbox secret key (`test_sk_…`) |
 | `DOJAH_APP_ID`, `DOJAH_SECRET_KEY` | Dojah sandbox credentials |
 | `SMTP_*` | ZeptoMail SMTP settings |
+| `SENTRY_DSN` | Optional Sentry DSN for error tracking |
 | `TIER1_DAILY_PAYOUT_LIMIT_KOBO`, `TIER2_DAILY_PAYOUT_LIMIT_KOBO` | Tier limits |
 
 ## Deploy (Vercel + Neon)
@@ -179,7 +224,8 @@ the scheduler. This is safe because every step is idempotent.
 
 ## Limits and next steps
 
-- Tables are created by SQLAlchemy at start-up; a production deployment would add Alembic migrations.
+- Tables are created by SQLAlchemy at start-up, and `app/db.py` applies a short list of idempotent
+  migrations. A larger team would move to Alembic.
 - The rate limiter is in-memory per instance; production would back it with Redis.
 - Extra income in a month that was already auto-split stays in the collection account until the user runs
   a manual split (one automatic split per period).
@@ -195,14 +241,19 @@ app/
   models.py          tables (users, wallets, rules, ledger, cycles, payouts, audit...)
   schemas.py         request/response models
   security.py        hashing, JWT, encryption, rate limiting
-  routers/           auth, profile, kyc, accounts, rules, money, webhooks
-  services/
+  observability.py   JSON logs, redaction, request ids, Sentry
+  routers/           auth, profile, overview (dashboard, export), kyc, accounts, rules, money, webhooks
+  providers/
+    base.py          ports: PaymentProvider, VerificationProvider, normalised records and statuses
+    registry.py      region router: picks the adapters
+    hepaid.py        HePaid client + payment adapter
+    dojah.py         Dojah client + verification adapter
+    prembly.py       Prembly verification adapter
+  services/          vendor-independent core
     split_engine.py  pure split logic
-    ledger.py        double-entry ledger
-    engine.py        pay-ins, cycles, payouts, scheduler
-    hepaid.py        payment gateway client + webhook signatures
-    dojah.py         KYC client
-    wallets.py       collection/savings wallet provisioning
+    ledger.py        double-entry ledger (derived balances)
+    engine.py        pay-ins, cycles, payouts, scheduler, scheduled notices
+    wallets.py       collection/savings account provisioning
     notify.py        notifications, email, audit
 tests/               engine and end-to-end tests
 docs/                OpenAPI spec, Postman collection, curl examples, writeups
