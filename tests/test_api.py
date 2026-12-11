@@ -266,3 +266,8 @@ def test_rules_cannot_exceed_income(client):
     r = client.post("/v1/rules", json={"name": "Bad", "kind": "percentage", "basis_points": 20_000,
                                        "destination_type": "beneficiary", "beneficiary_id": ben["id"]}, headers=h)
     assert r.status_code == 422
+
+
+def test_root_redirects_to_docs(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/docs"

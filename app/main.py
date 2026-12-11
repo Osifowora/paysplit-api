@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
@@ -59,4 +60,5 @@ def health():
 
 @app.get("/", include_in_schema=False)
 def root():
-    return {"name": "PaySplit API", "docs": "/docs", "openapi": "/openapi.json"}
+    """Send visitors of the bare URL to the interactive API docs."""
+    return RedirectResponse("/docs", status_code=307)
