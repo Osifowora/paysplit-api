@@ -3,13 +3,17 @@
 Rules:
 - Amounts are integer kobo. Percentages are basis points (1000 = 10%) of the
   whole income base, rounded DOWN to the kobo.
-- Rules are applied in priority order (lower number first, then creation order).
-- A rule that no longer fits in what is left is skipped whole (never paid
+- Rules are applied in priority order (1 first, then the earlier-created rule).
+- Each rule is checked against what is left after earlier *successful*
+  allocations. A rule that no longer fits is skipped whole (never paid
   partially), and later rules are still tried.
+- An optional `check` can veto a rule (destination unavailable, daily limit);
+  a vetoed rule takes nothing, so later rules still see the money.
 - Amounts below the provider minimum are skipped.
 - Whatever is not allocated (including rounding dust) is the remainder and
   stays in the collection account. allocated + remainder == base, always.
 """
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -31,6 +35,7 @@ class Allocation:
     amount_kobo: int  # 0 when skipped
     status: str  # allocated | skipped
     reason: str | None = None
+    available_kobo: int = 0  # what was left when this rule's turn came
 
 
 @dataclass
@@ -55,7 +60,8 @@ def requested_amount(rule: RuleInput, base_kobo: int) -> int:
     raise ValueError(f"unknown rule kind {rule.kind!r}")
 
 
-def plan_split(base_kobo: int, rules: list[RuleInput], min_amount_kobo: int = 100) -> SplitPlan:
+def plan_split(base_kobo: int, rules: list[RuleInput], min_amount_kobo: int = 100,
+               check: Callable[[RuleInput, int], str | None] | None = None) -> SplitPlan:
     if base_kobo < 0:
         raise ValueError("base must not be negative")
     plan = SplitPlan(base_kobo=base_kobo)
@@ -64,14 +70,18 @@ def plan_split(base_kobo: int, rules: list[RuleInput], min_amount_kobo: int = 10
     for rule in ordered:
         want = requested_amount(rule, base_kobo)
         if want <= 0:
-            plan.allocations.append(Allocation(rule.rule_id, want, 0, "skipped", "zero_amount"))
+            reason = "zero_amount"
         elif want < min_amount_kobo:
-            plan.allocations.append(Allocation(rule.rule_id, want, 0, "skipped", "below_minimum"))
+            reason = "below_minimum"
         elif want > remaining:
-            plan.allocations.append(Allocation(rule.rule_id, want, 0, "skipped", "insufficient_funds"))
+            reason = "insufficient_funds"
         else:
+            reason = check(rule, want) if check else None
+        if reason:
+            plan.allocations.append(Allocation(rule.rule_id, want, 0, "skipped", reason, remaining))
+        else:
+            plan.allocations.append(Allocation(rule.rule_id, want, want, "allocated", None, remaining))
             remaining -= want
-            plan.allocations.append(Allocation(rule.rule_id, want, want, "allocated"))
     assert plan.allocated_kobo + plan.remainder_kobo == base_kobo
     assert plan.remainder_kobo == remaining >= 0
     return plan

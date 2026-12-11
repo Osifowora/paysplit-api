@@ -60,3 +60,24 @@ def test_validate_rule_set():
     fixed = [RuleInput("a", "fixed", 1, amount_kobo=700), RuleInput("b", "percentage", 2, basis_points=5000)]
     assert validate_rule_set(fixed, 1_000)
     assert not validate_rule_set(fixed, 2_000)
+
+
+def test_vetoed_rule_leaves_money_for_later_rules_and_records_what_was_available():
+    rules = [
+        RuleInput("mum", "fixed", 1, amount_kobo=500),
+        RuleInput("save", "fixed", 2, amount_kobo=800),
+        RuleInput("tithe", "percentage", 3, basis_points=1000),
+    ]
+    plan = plan_split(1000, rules, check=lambda r, amount: "tier_limit" if r.rule_id == "mum" else None)
+    mum, save, tithe = plan.allocations
+    assert (mum.status, mum.reason, mum.available_kobo) == ("skipped", "tier_limit", 1000)
+    assert (save.amount_kobo, save.available_kobo) == (800, 1000)  # mum's veto freed the money
+    assert (tithe.requested_kobo, tithe.amount_kobo, tithe.available_kobo) == (100, 100, 200)
+
+
+def test_equal_priority_runs_the_earlier_created_rule_first():
+    from datetime import datetime
+    older = RuleInput("b-older", "fixed", 1, amount_kobo=600, created_at=datetime(2026, 1, 1))
+    newer = RuleInput("a-newer", "fixed", 1, amount_kobo=600, created_at=datetime(2026, 6, 1))
+    plan = plan_split(1000, [newer, older])
+    assert [(a.rule_id, a.status) for a in plan.allocations] == [("b-older", "allocated"), ("a-newer", "skipped")]
