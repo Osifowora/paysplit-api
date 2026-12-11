@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -63,7 +64,7 @@ class User(Base):
     pay_day: Mapped[int | None] = mapped_column(Integer)  # expected salary day 1..31 (an estimate, never a trigger)
     expected_income_kobo: Mapped[int | None] = mapped_column(BigInteger)
     auto_split_on_credit: Mapped[bool] = mapped_column(Boolean, default=True)
-    notification_prefs: Mapped[dict | None] = mapped_column(JSON)  # {"email": {"receipts": false, ...}}
+    notification_prefs: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))  # {"email": {"receipts": false, ...}}
 
     @property
     def expected_salary_day(self) -> int | None:

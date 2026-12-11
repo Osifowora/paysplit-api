@@ -66,6 +66,8 @@ MIGRATIONS = [
     "UPDATE beneficiaries SET category = 'other' WHERE category IS NULL",
     ("UPDATE users SET first_name = split_part(full_name, ' ', 1), "
      "last_name = NULLIF(regexp_replace(full_name, '^\\S+\\s*', ''), '') WHERE first_name IS NULL", "postgresql"),
+    # jsonb, not json: users are selected with DISTINCT, and Postgres has no equality for json
+    ("ALTER TABLE users ALTER COLUMN notification_prefs TYPE jsonb USING notification_prefs::jsonb", "postgresql"),
 ]
 
 
