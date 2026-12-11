@@ -164,8 +164,10 @@ the scheduler. This is safe because every step is idempotent.
 
 ## Sandbox notes
 
-- **Simulating salary:** send a bank transfer to the collection account's Wema number from Monnify's bank
-  simulator (https://websim.sdk.monnify.com/#/bankingapp), the sandbox behind HePaid.
+- **Simulating salary:** `python -m scripts.send_test_salary <api-url> <email> <password> 600000` credits the
+  user's collection wallet from the HePaid sandbox balance (test key only), the way an employer paying from
+  HePaid would, then syncs. A bank transfer to the account number from Monnify's bank simulator
+  (https://websim.sdk.monnify.com/#/bankingapp) also works where that site is reachable.
 - **Name enquiry is unavailable in HePaid test mode** (every lookup returns `invalid_recipient`). With
   test keys only, a beneficiary may be added with a client-supplied `account_name` and is flagged
   `name_verified: false`. Live keys always require a successful lookup.

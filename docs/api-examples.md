@@ -54,8 +54,9 @@ curl -s $API/v1/collection-account -H "Authorization: Bearer $TOKEN"
 # (POST /v1/collection-account opens it again if opening failed during KYC; it is idempotent)
 ```
 
-Send test salary to that account number from the Monnify bank simulator
-(https://websim.sdk.monnify.com/#/bankingapp). HePaid then calls our webhook. Without webhooks, pick the
+Send test salary with `python -m scripts.send_test_salary $API you@example.com 'Passw0rd123' 600000`
+(credits the collection wallet from the HePaid sandbox balance), or by bank transfer to that account number
+from the Monnify bank simulator (https://websim.sdk.monnify.com/#/bankingapp). HePaid then calls our webhook. Without webhooks, pick the
 credit up with:
 
 ```bash
