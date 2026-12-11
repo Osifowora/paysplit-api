@@ -210,21 +210,43 @@ class KycCheckOut(ORM):
 
 # ---------------------------------------------------------------- wallets / accounts
 
+WalletCategory = Literal["savings", "emergency", "rent", "bills", "education", "travel", "investment", "other"]
+BeneficiaryCategory = Literal["family", "personal", "rent", "utilities", "education", "bills", "other"]
+
+
 class WalletIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    target_kobo: int | None = Field(default=None, gt=0)
+    category: WalletCategory
+    target_kobo: int | None = Field(default=None, gt=0, description="Optional and informational: never locks funds")
+    description: str | None = Field(default=None, max_length=300)
 
 
 class WalletUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    target_kobo: int | None = Field(default=None, gt=0)
+    category: WalletCategory | None = None
+    target_kobo: int | None = Field(default=None, gt=0, description="Send null to remove the target")
+    description: str | None = Field(default=None, max_length=300)
+
+
+class LinkedRule(BaseModel):
+    id: str
+    name: str
+    status: str
+    kind: str
+    amount_kobo: int | None
+    basis_points: int | None
+    priority: int
 
 
 class WalletOut(ORM):
     id: str
     kind: str
     name: str
+    category: str | None
+    description: str | None
     target_kobo: int | None
+    target_progress_percent: float | None = Field(None, description="Balance / target, when a target is set")
+    rule: LinkedRule | None = Field(None, description="The wallet's split rule; null means create one")
     provider_status: str
     account_number: str | None
     bank_name: str | None
@@ -246,7 +268,9 @@ class ReconcileOut(BaseModel):
 # ---------------------------------------------------------------- beneficiaries
 
 class BeneficiaryIn(BaseModel):
-    label: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=100, description="Beneficiary name")
+    category: BeneficiaryCategory
+    narration: str | None = Field(default=None, max_length=60, description="Sent with each transfer")
     bank_code: str = Field(pattern=r"^\d{3,6}$")
     account_number: str = Field(pattern=r"^\d{10}$")
     account_name: str | None = Field(
@@ -256,18 +280,53 @@ class BeneficiaryIn(BaseModel):
 
 
 class BeneficiaryUpdateIn(BaseModel):
-    label: str = Field(min_length=1, max_length=100)
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    category: BeneficiaryCategory | None = None
+    narration: str | None = Field(default=None, max_length=60)
+    bank_code: str | None = Field(default=None, pattern=r"^\d{3,6}$")
+    account_number: str | None = Field(default=None, pattern=r"^\d{10}$",
+                                       description="With bank_code: the new account is looked up again")
+    account_name: str | None = Field(default=None, max_length=200, description="Test mode only, as on create")
 
 
 class BeneficiaryOut(ORM):
     id: str
     label: str
+    category: str | None
+    narration: str | None
     bank_code: str
     bank_name: str | None
-    account_number: str
+    account_number: str = Field(description="Masked (******6789) unless ?reveal=true on the detail view")
     account_name: str
     name_verified: bool
+    rule: LinkedRule | None = None
     created_at: datetime
+
+
+class WalletMovementIn(BaseModel):
+    amount_kobo: int = Field(gt=0)
+
+
+class WalletMovementOut(ORM):
+    id: str
+    wallet_id: str
+    amount_kobo: int
+    fee_kobo: int
+    status: str = Field(description="pending | success | failed")
+    reference: str
+    failure_reason: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class MoveQuoteOut(BaseModel):
+    source_wallet: str
+    destination: str = Field(description="Your salary account")
+    amount_kobo: int
+    fee_kobo: int
+    available_kobo: int
+    allowed: bool
+    reason: str | None
 
 
 class BankOut(BaseModel):
@@ -314,6 +373,7 @@ class RuleOut(ORM):
     created_at: datetime
     updated_at: datetime
     destination_name: str | None = None
+    destination_category: str | None = None
     can_execute: bool = False
     blocked_reason: str | None = Field(None, description="Why this rule would not run right now, if it would not")
 
@@ -512,7 +572,21 @@ class CollectionDetails(BaseModel):
     status: str
 
 
+class PeriodSummary(BaseModel):
+    label: str = Field(description="e.g. 'December 2026 (Lagos)'")
+    from_date: date
+    salary_received_kobo: int = Field(description="Confirmed income only; internal moves are never counted")
+    allocated_kobo: int = Field(description="Delivered by splits (successful only)")
+    to_wallets_kobo: int
+    to_beneficiaries_kobo: int
+    pending_kobo: int = Field(description="Sent and awaiting the bank: not counted as delivered")
+
+
 class DashboardOut(BaseModel):
+    this_month: PeriodSummary
+    salary_remaining_kobo: int = Field(description="Balance of the salary (collection) account")
+    total_wallet_balance_kobo: int
+    wallets: list[WalletOut]
     onboarding: OnboardingOut = Field(description="Setup prompts: what is left and what stays locked until verified")
     verification: DashboardVerification
     balances: BalancesOut
@@ -524,3 +598,18 @@ class DashboardOut(BaseModel):
 
 
 RuleDetailOut.model_rebuild()
+
+
+class WalletDetailOut(WalletOut):
+    total_allocated_kobo: int = Field(description="Received from salary splits, all time")
+    total_moved_to_salary_kobo: int = Field(description="Moved back to the salary account, all time")
+    pending_kobo: int = Field(description="Moves back to the salary account still awaiting confirmation")
+    available_kobo: int = Field(description="Balance minus pending moves")
+    recent_activity: list[TransactionOut]
+    movements: list[WalletMovementOut]
+
+
+class BeneficiaryDetailOut(BeneficiaryOut):
+    total_sent_kobo: int
+    transfers: list[PayoutOut] = Field(description="Recent transfers, newest first; full list at "
+                                                   "GET /v1/payouts?beneficiary_id=")
