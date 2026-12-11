@@ -1,15 +1,15 @@
-import logging
-
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.db import init_db
 from app.errors import install_error_handlers
+from app.observability import install_request_logging, setup_logging, setup_sentry
 from app.routers import accounts, auth, kyc, money, profile, rules, webhooks
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+setup_logging()
+setup_sentry()
 
 DESCRIPTION = """
 PaySplit routes a user's salary into savings and transfers to other people, by rules the user sets,
@@ -49,13 +49,31 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+install_request_logging(app)  # added last, so it wraps everything and sees every response
+
+
 for r in (auth.router, profile.router, kyc.router, accounts.router, rules.router, money.router, webhooks.router):
     app.include_router(r)
 
 
 @app.get("/health", tags=["Health"])
 def health():
+    """Liveness: the process is up."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready", tags=["Health"])
+def ready():
+    """Readiness: the database answers. 503 if it doesn't."""
+    from sqlalchemy import text
+
+    from app.db import engine
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
+    return {"status": "ok", "database": "ok"}
 
 
 @app.get("/", include_in_schema=False)

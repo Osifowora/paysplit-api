@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # client-supplied account name in that case (never in production).
     allow_unresolved_beneficiaries_in_test: bool = True
 
+    sentry_dsn: str = ""  # error tracking; leave empty to disable
+
     kyc_provider: str = "auto"  # dojah | prembly | auto (Prembly if its key is set)
     prembly_base_url: str = "https://api.prembly.com"
     prembly_api_key: str = ""

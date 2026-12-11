@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -34,6 +36,20 @@ def install_error_handlers(app: FastAPI) -> None:
             for e in exc.errors()
         ]
         return JSONResponse(status_code=422, content=_body("validation_error", "Request is invalid", errors))
+
+    @app.exception_handler(Exception)
+    async def _unhandled(_: Request, exc: Exception):
+        from app.observability import request_id
+
+        logging.getLogger("paysplit.errors").exception("Unhandled error")
+        try:
+            import sentry_sdk
+
+            sentry_sdk.capture_exception(exc)  # no-op when Sentry isn't configured
+        except ImportError:
+            pass
+        return JSONResponse(status_code=500, content=_body(
+            "internal_error", "Something went wrong on our side", {"request_id": request_id.get()}))
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException):
