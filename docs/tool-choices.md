@@ -16,6 +16,19 @@ every integration must be a real sandbox, everything must be free, and it all ha
 Considered: Django REST Framework (heavier and slower to set up for an API-only service) and Node/NestJS
 (equally capable, but less familiar to me).
 
+## Architecture: ports and adapters
+
+Providers differ by region and change over time, so every third party sits behind a small interface
+(`PaymentProvider`, `VerificationProvider` in `app/providers/base.py`). Adapters for HePaid, Dojah and Prembly
+map each vendor's responses onto one set of records and statuses (verification `pending | in_review |
+approved | rejected`; transfers `pending | success | failed | retrying`). A region router picks the
+verification adapter from the user's country. The split engine, ledger and scheduler never import a vendor
+module, and a test fails if they do. Swapping HePaid for Paystack, or adding an international KYC provider,
+means writing one adapter.
+
+I chose plain Python protocols over a plugin framework: there are two ports and three adapters, and a
+dictionary in the registry is all the routing they need.
+
 ## Data
 
 **PostgreSQL (Neon, free tier)** in production, **SQLite** for local development and tests.
@@ -54,8 +67,11 @@ built Prembly support as a fallback; setting `PREMBLY_API_KEY` (or `KYC_PROVIDER
 
 ## Authentication and security
 
-- **Built-in auth** (Argon2 + JWT + server-side sessions) rather than an external auth service: it keeps
-  sign-up, sessions, revocation and password reset inside the audited system, and costs nothing.
+- **Built-in auth** (Argon2 + JWT + server-side sessions) rather than an external auth service: email and
+  password sign-in, sessions and password reset (the scope's options) stay inside the audited system, logout
+  and revocation take effect immediately, and it costs nothing. Password-reset codes and security alerts go
+  out through the real ZeptoMail SMTP service. A hosted identity service would add a second user store to
+  keep in sync with KYC tiers and the audit log, for little gain at this size.
 - **argon2-cffi**: Argon2id, the current recommendation for password hashing.
 - **PyJWT**: short-lived access tokens. Each is tied to a session row so logout works immediately.
 - **cryptography (Fernet)**: encrypts BVN/NIN at rest.
@@ -64,7 +80,16 @@ built Prembly support as a fallback; setting `PREMBLY_API_KEY` (or `KYC_PROVIDER
 ## Email
 
 **ZeptoMail SMTP** (credentials provided in the brief) through Python's standard `smtplib`, for welcome,
-password reset, KYC results, completed splits and failed or reversed transfers. No extra dependency needed.
+password reset, verification results, split results, failed and retrying transfers, a receipt per payout,
+an upcoming-split reminder, a monthly summary and new sign-in alerts. No extra dependency needed.
+
+## Observability
+
+- **Structured JSON logs** (standard `logging` with a small JSON formatter) carry a request id on every line
+  and mask emails and account/BVN/NIN numbers, so logs are searchable without leaking personal data.
+- **Sentry (free Developer plan)** for error tracking, switched on by `SENTRY_DSN`. Request bodies, headers and
+  user data are stripped before anything is sent, since they can hold tokens, ID numbers and selfies.
+- `/health` and `/health/ready` (database check) for uptime monitors.
 
 ## Hosting and scheduling
 
