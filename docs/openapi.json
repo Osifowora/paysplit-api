@@ -12,7 +12,7 @@
           "Auth"
         ],
         "summary": "Signup",
-        "description": "Create an account and start a session.",
+        "description": "Create an account (first name, last name, email, password and confirm password) and start a session.\nA 6-digit code is emailed; everything except verification and profile reads needs it\n(403 `email_unverified`). An email that is already registered gets 409 and nothing changes.",
         "operationId": "signup_v1_auth_signup_post",
         "requestBody": {
           "content": {
@@ -46,6 +46,80 @@
             }
           }
         }
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify Email",
+        "description": "Confirm the email with the 6-digit code. Wrong, expired or used codes don't verify; each code\nallows 5 tries.",
+        "operationId": "verify_email_v1_auth_email_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/email/resend": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Resend Email Code",
+        "description": "Send a new verification code (3 per 15 minutes). The previous code stops working.",
+        "operationId": "resend_email_code_v1_auth_email_resend_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/auth/login": {
@@ -390,6 +464,59 @@
         ]
       }
     },
+    "/v1/countries": {
+      "get": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Countries",
+        "description": "Countries PaySplit is configured for: phone format, identity documents and extra fields to show, and\nwhether liveness is required. Only countries with `verification_available` can complete KYC today.",
+        "operationId": "countries_v1_countries_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CountryOut"
+                  },
+                  "type": "array",
+                  "title": "Response Countries V1 Countries Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/onboarding": {
+      "get": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Onboarding",
+        "description": "Where you are in onboarding: each step done or not, the next one, and what stays locked until your\nidentity is verified. Completed steps never need repeating. Works before email verification.",
+        "operationId": "onboarding_v1_onboarding_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "tags": [
@@ -420,6 +547,7 @@
           "Profile"
         ],
         "summary": "Update Profile",
+        "description": "Profile setup and edits: country (see GET /v1/countries) and a phone number valid for it, and your\nname. Name and country are locked once your identity is verified.",
         "operationId": "update_profile_v1_me_patch",
         "requestBody": {
           "content": {
@@ -466,7 +594,7 @@
           "Profile"
         ],
         "summary": "Set Pay Schedule",
-        "description": "When to split: on every salary credit, and/or on a fixed day of the month.",
+        "description": "Your expected salary day (1-31) and income, and whether to split automatically when salary arrives.\nThe expected day is shown on the dashboard and used for reminders; it never starts a split.",
         "operationId": "set_pay_schedule_v1_me_pay_schedule_put",
         "requestBody": {
           "content": {
@@ -485,6 +613,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/me/notification-preferences": {
+      "get": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Get Notification Prefs",
+        "description": "Optional email topics and their settings. In-app notifications are always recorded.",
+        "operationId": "get_notification_prefs_v1_me_notification_preferences_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPrefsOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Set Notification Prefs",
+        "description": "Switch optional email topics on or off. Mandatory notices can't be switched off, and preferences never\nchange how money moves.",
+        "operationId": "set_notification_prefs_v1_me_notification_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPrefsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPrefsOut"
                 }
               }
             }
@@ -575,7 +775,7 @@
           "Dashboard"
         ],
         "summary": "Dashboard",
-        "description": "Everything the home screen needs in one call: verification status and limits, balances, the\ncollection account's bank details, the next scheduled split, the last cycle and recent activity.",
+        "description": "Everything the home screen needs in one call: verification status and limits, balances, the\ncollection account's bank details, the expected salary date (labelled as expected), whether salary is\nawaited, whether Run Now is available, the last split and recent activity.",
         "operationId": "dashboard_v1_dashboard_get",
         "responses": {
           "200": {
@@ -627,7 +827,7 @@
           "KYC"
         ],
         "summary": "Kyc Status",
-        "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits. Statuses: pending | in_review | approved | rejected.",
+        "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits. `status` is the overall PRD status (not_started,\nin_progress, pending_review, action_required, approved, rejected, reverification_required); the\nper-check statuses are pending | in_review | approved | rejected.",
         "operationId": "kyc_status_v1_kyc_status_get",
         "responses": {
           "200": {
@@ -684,7 +884,7 @@
           "KYC"
         ],
         "summary": "Verify Identity",
-        "description": "Verify a BVN or NIN with the regional KYC provider (Nigeria: Dojah, or Prembly). On success the user\nreaches tier 1 and a collection account is opened.",
+        "description": "Verify one identity document for your profile country (Nigeria: BVN or NIN, through Dojah or\nPrembly). On success your identity is approved (tier 1), your salary account is opened and any wallets\nyou set up earlier are opened at the bank.",
         "operationId": "verify_identity_v1_kyc_identity_post",
         "requestBody": {
           "content": {
@@ -916,7 +1116,7 @@
           "Wallets"
         ],
         "summary": "Create Wallet",
-        "description": "Create a savings wallet, held at the payment provider. Needs KYC tier 1.",
+        "description": "Create a wallet, held at the payment provider. Before identity verification it is saved (status\n`pending`) and opened at the bank automatically once you're verified; it can be used in draft rules.",
         "operationId": "create_wallet_v1_wallets_post",
         "requestBody": {
           "content": {
@@ -963,6 +1163,7 @@
           "Wallets"
         ],
         "summary": "Get Wallet",
+        "description": "The wallet's balance, category, target progress (informational), linked rule, totals allocated and\nmoved back to the salary account, pending moves and recent activity.",
         "operationId": "get_wallet_v1_wallets__wallet_id__get",
         "security": [
           {
@@ -986,7 +1187,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WalletOut"
+                  "$ref": "#/components/schemas/WalletDetailOut"
                 }
               }
             }
@@ -1008,6 +1209,7 @@
           "Wallets"
         ],
         "summary": "Update Wallet",
+        "description": "Edit name, category, description or target (send `target_kobo: null` to remove the target).",
         "operationId": "update_wallet_v1_wallets__wallet_id__patch",
         "security": [
           {
@@ -1084,6 +1286,131 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/wallets/{wallet_id}/move-to-salary": {
+      "get": {
+        "tags": [
+          "Wallets"
+        ],
+        "summary": "Move Quote",
+        "description": "The confirmation screen for Move to Salary Account: source, destination, amount, fee and whether it is\nallowed. Nothing moves.",
+        "operationId": "move_quote_v1_wallets__wallet_id__move_to_salary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "wallet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wallet Id"
+            }
+          },
+          {
+            "name": "amount_kobo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Amount Kobo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveQuoteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Wallets"
+        ],
+        "summary": "Move To Salary",
+        "description": "Move to Salary Account: an internal movement from a wallet back to your own salary account (no fee).\nRepeating the request with the same Idempotency-Key returns the same movement, and resends a pending one\nunder the same provider reference, so the money can only move once. Balances change when the provider\nconfirms.",
+        "operationId": "move_to_salary_v1_wallets__wallet_id__move_to_salary_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "wallet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wallet Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 100,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletMovementIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletMovementOut"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -1182,45 +1509,79 @@
           "Beneficiaries"
         ],
         "summary": "List Beneficiaries",
+        "description": "Saved beneficiaries with masked account numbers and their linked rule.",
         "operationId": "list_beneficiaries_v1_beneficiaries_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/BeneficiaryOut"
                   },
-                  "type": "array",
                   "title": "Response List Beneficiaries V1 Beneficiaries Get"
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       },
       "post": {
         "tags": [
           "Beneficiaries"
         ],
         "summary": "Create Beneficiary",
-        "description": "Add a bank account to pay. The account name is looked up at the bank (name enquiry).",
+        "description": "Save a beneficiary (name, category, bank, account number, optional narration). The account name is\nlooked up at the bank (name enquiry) and returned for confirmation. No money moves. Allowed before\nidentity verification.",
         "operationId": "create_beneficiary_v1_beneficiaries_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BeneficiaryIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1243,12 +1604,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/beneficiaries/{beneficiary_id}": {
@@ -1257,6 +1613,7 @@
           "Beneficiaries"
         ],
         "summary": "Get Beneficiary",
+        "description": "Details, linked rule and recent transfers (each opens at GET /v1/payouts/{id}/receipt).",
         "operationId": "get_beneficiary_v1_beneficiaries__beneficiary_id__get",
         "security": [
           {
@@ -1272,6 +1629,18 @@
               "type": "string",
               "title": "Beneficiary Id"
             }
+          },
+          {
+            "name": "reveal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Show the full account number (audited)",
+              "default": false,
+              "title": "Reveal"
+            },
+            "description": "Show the full account number (audited)"
           }
         ],
         "responses": {
@@ -1280,7 +1649,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BeneficiaryOut"
+                  "$ref": "#/components/schemas/BeneficiaryDetailOut"
                 }
               }
             }
@@ -1302,7 +1671,7 @@
           "Beneficiaries"
         ],
         "summary": "Update Beneficiary",
-        "description": "Only the label can change; to pay a different account, add a new beneficiary.",
+        "description": "Edit name, category or narration. Changing the bank or account number (send both) looks the new account\nup at the bank again. Past transfers keep the details they were sent with.",
         "operationId": "update_beneficiary_v1_beneficiaries__beneficiary_id__patch",
         "security": [
           {
@@ -1398,45 +1767,80 @@
           "Split rules"
         ],
         "summary": "List Rules",
+        "description": "Your rules in execution order (priority 1 first; ties go to the older rule). Filter by status.",
         "operationId": "list_rules_v1_rules_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(draft|active|paused)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/RuleOut"
                   },
-                  "type": "array",
                   "title": "Response List Rules V1 Rules Get"
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       },
       "post": {
         "tags": [
           "Split rules"
         ],
         "summary": "Create Rule",
-        "description": "A fixed amount (kobo) or a percentage (basis points) of each income, sent to a beneficiary or a savings\nwallet. Rules run in priority order (lowest first). Percentages are of the whole income.",
+        "description": "Save a rule as a **draft**: a fixed amount (kobo) or a percentage (basis points) of the confirmed salary,\nfor one wallet or beneficiary. A destination can have only one rule (409 `destination_has_rule` points to\nit). Review it with GET /v1/rules/{id}, then POST /v1/rules/{id}/activate. Allowed before verification.",
         "operationId": "create_rule_v1_rules_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RuleIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1459,12 +1863,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/rules/preview": {
@@ -1473,7 +1872,7 @@
           "Split rules"
         ],
         "summary": "Preview",
-        "description": "Dry run: how an income would be split right now. Nothing moves.",
+        "description": "What-if: how an income of this size would be split by your active rules. Nothing moves.\nFor what Run Now would do with the money actually waiting, use GET /v1/cycles/preview.",
         "operationId": "preview_v1_rules_preview_get",
         "security": [
           {
@@ -1531,6 +1930,7 @@
           "Split rules"
         ],
         "summary": "Get Rule",
+        "description": "The full rule (the review before activation) and its results in past splits.",
         "operationId": "get_rule_v1_rules__rule_id__get",
         "security": [
           {
@@ -1554,7 +1954,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RuleOut"
+                  "$ref": "#/components/schemas/RuleDetailOut"
                 }
               }
             }
@@ -1576,6 +1976,7 @@
           "Split rules"
         ],
         "summary": "Replace Rule",
+        "description": "Reconfigure a rule (also from its wallet or beneficiary). It keeps its status; an active rule is\nre-checked against your other active rules.",
         "operationId": "replace_rule_v1_rules__rule_id__put",
         "security": [
           {
@@ -1631,7 +2032,7 @@
           "Split rules"
         ],
         "summary": "Delete Rule",
-        "description": "Soft delete: past payouts keep pointing at the rule.",
+        "description": "Soft delete: past results keep pointing at the rule, and the destination is free for a new rule.",
         "operationId": "delete_rule_v1_rules__rule_id__delete",
         "security": [
           {
@@ -1666,13 +2067,184 @@
         }
       }
     },
+    "/v1/rules/{rule_id}/activate": {
+      "post": {
+        "tags": [
+          "Split rules"
+        ],
+        "summary": "Activate Rule",
+        "description": "Confirm a reviewed draft (or resume a paused rule). Needs identity verification.",
+        "operationId": "activate_rule_v1_rules__rule_id__activate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rules/{rule_id}/pause": {
+      "post": {
+        "tags": [
+          "Split rules"
+        ],
+        "summary": "Pause Rule",
+        "description": "Stop the rule from running in future splits. Past results are kept.",
+        "operationId": "pause_rule_v1_rules__rule_id__pause_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rules/{rule_id}/resume": {
+      "post": {
+        "tags": [
+          "Split rules"
+        ],
+        "summary": "Resume Rule",
+        "description": "Make a paused rule active again (same checks as activation).",
+        "operationId": "resume_rule_v1_rules__rule_id__resume_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cycles/preview": {
+      "get": {
+        "tags": [
+          "Pay cycles"
+        ],
+        "summary": "Run Now Preview",
+        "description": "The review before Run Now: your active rules applied to the confirmed income not yet split, with the\nsame checks the real run makes (funds left, destination, daily limit). Nothing moves.",
+        "operationId": "run_now_preview_v1_cycles_preview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/cycles/run": {
       "post": {
         "tags": [
           "Pay cycles"
         ],
         "summary": "Run Now",
-        "description": "Split all income received since the last split, now. Repeating a request with the same\nIdempotency-Key returns the same cycle instead of running again.",
+        "description": "Run Now: split confirmed income that has not been split yet (review it first with GET\n/v1/cycles/preview). Money already split or reserved is never split again, and repeating a request\nwith the same Idempotency-Key returns the same execution. Recorded as trigger `manual`.",
         "operationId": "run_now_v1_cycles_run_post",
         "security": [
           {
@@ -2002,6 +2574,38 @@
             }
           },
           {
+            "name": "beneficiary_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Beneficiary Id"
+            }
+          },
+          {
+            "name": "wallet_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wallet Id"
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "required": false,
@@ -2089,6 +2693,7 @@
           "Transactions"
         ],
         "summary": "Payout Receipt",
+        "description": "The receipt for a payout, from the authoritative record. format=pdf downloads it.",
         "operationId": "payout_receipt_v1_payouts__payout_id__receipt_get",
         "security": [
           {
@@ -2104,6 +2709,17 @@
               "type": "string",
               "title": "Payout Id"
             }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(json|pdf)$",
+              "default": "json",
+              "title": "Format"
+            }
           }
         ],
         "responses": {
@@ -2114,7 +2730,8 @@
                 "schema": {
                   "$ref": "#/components/schemas/ReceiptOut"
                 }
-              }
+              },
+              "application/pdf": {}
             }
           },
           "422": {
@@ -2172,6 +2789,24 @@
         ],
         "parameters": [
           {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "salary_received | wallet_allocation | beneficiary_transfer | wallet_to_salary | fee | refund | reversal",
+              "title": "Type"
+            },
+            "description": "salary_received | wallet_allocation | beneficiary_transfer | wallet_to_salary | fee | refund | reversal"
+          },
+          {
             "name": "kind",
             "in": "query",
             "required": false,
@@ -2184,10 +2819,10 @@
                   "type": "null"
                 }
               ],
-              "description": "pay_in, payout_reserve, payout_settled, ...",
+              "description": "Ledger entry kind: pay_in, payout_reserve, ...",
               "title": "Kind"
             },
-            "description": "pay_in, payout_reserve, payout_settled, ..."
+            "description": "Ledger entry kind: pay_in, payout_reserve, ..."
           },
           {
             "name": "status",
@@ -2220,10 +2855,28 @@
                   "type": "null"
                 }
               ],
-              "description": "'collection', 'in_transit' or a savings wallet id",
+              "description": "'collection', 'in_transit' or a wallet id",
               "title": "Account"
             },
-            "description": "'collection', 'in_transit' or a savings wallet id"
+            "description": "'collection', 'in_transit' or a wallet id"
+          },
+          {
+            "name": "beneficiary_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Transfers to this beneficiary",
+              "title": "Beneficiary Id"
+            },
+            "description": "Transfers to this beneficiary"
           },
           {
             "name": "q",
@@ -2379,7 +3032,7 @@
           "Transactions"
         ],
         "summary": "Statement",
-        "description": "Account statement with opening and closing balances. Defaults to the last 30 days. format=csv downloads it.",
+        "description": "Account statement for a period, with opening and closing balances that reconcile with the lines.\nDefaults to the last 30 days. format=csv or format=pdf downloads it.",
         "operationId": "statement_v1_statements_get",
         "security": [
           {
@@ -2439,7 +3092,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^(json|csv)$",
+              "pattern": "^(json|csv|pdf)$",
               "default": "json",
               "title": "Format"
             }
@@ -2454,7 +3107,8 @@
                   "$ref": "#/components/schemas/StatementOut"
                 }
               },
-              "text/csv": {}
+              "text/csv": {},
+              "application/pdf": {}
             }
           },
           "422": {
@@ -2720,6 +3374,979 @@
         }
       }
     },
+    "/v1/admin/auth/login": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Login",
+        "description": "Admin sign-in. Sessions last two hours and can be revoked; there is no admin sign-up.",
+        "operationId": "admin_login_v1_admin_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTokenOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/logout": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Logout",
+        "operationId": "admin_logout_v1_admin_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/auth/password/forgot": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Forgot",
+        "description": "Email a reset code. Same answer whether or not the email is an admin's.",
+        "operationId": "admin_forgot_v1_admin_auth_password_forgot_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/password/reset": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Reset",
+        "operationId": "admin_reset_v1_admin_auth_password_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/me": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Me",
+        "operationId": "admin_me_v1_admin_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Update Me",
+        "description": "Edit first name, last name and phone number (audited).",
+        "operationId": "admin_update_me_v1_admin_me_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/me/password": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Change Password",
+        "description": "Change password: needs the current one; other admin sessions are signed out.",
+        "operationId": "admin_change_password_v1_admin_me_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/overview": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Overview",
+        "description": "Registered, verified and unverified users, and the confirmed salary paid through PaySplit.",
+        "operationId": "admin_overview_v1_admin_overview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOverviewOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Users",
+        "description": "Registered users with verification status and test pay-in eligibility (and the reason when not).",
+        "operationId": "admin_users_v1_admin_users_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search name or email",
+              "title": "Q"
+            },
+            "description": "Search name or email"
+          },
+          {
+            "name": "verification",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(verified|unverified)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verification"
+            }
+          },
+          {
+            "name": "eligible",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only users who can (or can't) get a test pay-in",
+              "title": "Eligible"
+            },
+            "description": "Only users who can (or can't) get a test pay-in"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminUserRow_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin User",
+        "description": "Profile, verification, salary account, salary transactions, wallets, beneficiaries (masked), rules with\ntheir execution results, and split history.",
+        "operationId": "admin_user_v1_admin_users__user_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/salary-transactions": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Salary Transactions",
+        "description": "Every salary receipt on the platform, newest first, with filters.",
+        "operationId": "admin_salary_transactions_v1_admin_salary_transactions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Email or reference",
+              "title": "Q"
+            },
+            "description": "Email or reference"
+          },
+          {
+            "name": "split_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "unsplit | pending | successful | partially_completed | failed",
+              "title": "Split Status"
+            },
+            "description": "unsplit | pending | successful | partially_completed | failed"
+          },
+          {
+            "name": "test",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only test (or only real) pay-ins",
+              "title": "Test"
+            },
+            "description": "Only test (or only real) pay-ins"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminSalaryTx_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/salary-transactions/{pay_in_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Salary Transaction",
+        "operationId": "admin_salary_transaction_v1_admin_salary_transactions__pay_in_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "pay_in_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pay In Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSalaryTx"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/executions/{cycle_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Execution",
+        "description": "A split execution's full breakdown: each rule, destination, requested and allocated amount, status and\nskip reason.",
+        "operationId": "admin_execution_v1_admin_executions__cycle_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CycleDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}/pay-in-review": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Pay In Review",
+        "description": "Before a test pay-in: the user's salary account and active rules (destination, method, value, priority),\nand with amount_kobo, how that amount would be split.",
+        "operationId": "pay_in_review_v1_admin_users__user_id__pay_in_review_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "amount_kobo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Amount Kobo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayInReviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/pay-ins": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Pay In",
+        "description": "Send a test salary into an eligible user's salary account through the payment provider (sandbox only),\nconfirm it from the provider, and run the user's split. Repeating the Idempotency-Key returns the same run.\nThe run's status is `submitted` until the provider confirms the credit; it never claims success early.",
+        "operationId": "admin_pay_in_v1_admin_pay_ins_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 100,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPayInIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRunOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/runs": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Runs",
+        "description": "History of admin-initiated test pay-ins, newest first.",
+        "operationId": "admin_runs_v1_admin_runs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminRunOut_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin Run",
+        "description": "One run and its outcome. A run still `submitted` is checked with the provider again.",
+        "operationId": "admin_run_v1_admin_runs__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRunOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -2763,6 +4390,715 @@
   },
   "components": {
     "schemas": {
+      "AdminLoginIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "AdminLoginIn"
+      },
+      "AdminOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "first_name",
+          "last_name",
+          "phone",
+          "created_at"
+        ],
+        "title": "AdminOut"
+      },
+      "AdminOverviewOut": {
+        "properties": {
+          "total_users": {
+            "type": "integer",
+            "title": "Total Users"
+          },
+          "verified_users": {
+            "type": "integer",
+            "title": "Verified Users"
+          },
+          "unverified_users": {
+            "type": "integer",
+            "title": "Unverified Users"
+          },
+          "eligible_for_test_pay_in": {
+            "type": "integer",
+            "title": "Eligible For Test Pay In"
+          },
+          "total_salary_received_kobo": {
+            "type": "integer",
+            "title": "Total Salary Received Kobo",
+            "description": "Confirmed salary receipts, excluding admin test pay-ins"
+          },
+          "total_test_pay_ins_kobo": {
+            "type": "integer",
+            "title": "Total Test Pay Ins Kobo",
+            "description": "Admin-initiated test pay-ins (kept separate)"
+          },
+          "salary_receipts": {
+            "type": "integer",
+            "title": "Salary Receipts"
+          },
+          "split_executions": {
+            "type": "integer",
+            "title": "Split Executions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_users",
+          "verified_users",
+          "unverified_users",
+          "eligible_for_test_pay_in",
+          "total_salary_received_kobo",
+          "total_test_pay_ins_kobo",
+          "salary_receipts",
+          "split_executions"
+        ],
+        "title": "AdminOverviewOut"
+      },
+      "AdminPayInIn": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "maximum": 10000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Kobo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "amount_kobo"
+        ],
+        "title": "AdminPayInIn"
+      },
+      "AdminProfileIn": {
+        "properties": {
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+?\\d{10,14}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          }
+        },
+        "type": "object",
+        "title": "AdminProfileIn"
+      },
+      "AdminRuleRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "amount_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Kobo"
+          },
+          "basis_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Points"
+          },
+          "destination_type": {
+            "type": "string",
+            "title": "Destination Type"
+          },
+          "beneficiary_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beneficiary Id"
+          },
+          "wallet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Id"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "paused"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "destination_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Name"
+          },
+          "destination_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Category"
+          },
+          "can_execute": {
+            "type": "boolean",
+            "title": "Can Execute",
+            "default": false
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason",
+            "description": "Why this rule would not run right now, if it would not"
+          },
+          "executions": {
+            "type": "integer",
+            "title": "Executions"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Result"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "amount_kobo",
+          "basis_points",
+          "destination_type",
+          "beneficiary_id",
+          "wallet_id",
+          "priority",
+          "status",
+          "created_at",
+          "updated_at",
+          "executions",
+          "last_result"
+        ],
+        "title": "AdminRuleRow"
+      },
+      "AdminRunOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "admin_email": {
+            "type": "string",
+            "title": "Admin Email"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_email": {
+            "type": "string",
+            "title": "User Email"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo",
+            "description": "Submitted"
+          },
+          "confirmed_kobo": {
+            "type": "integer",
+            "title": "Confirmed Kobo",
+            "description": "Confirmed by the provider (0 until then)"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "submitted | confirmed | failed: the pay-in. The split has its own status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "split": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CycleDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Each rule's requested and allocated amount, destination, status or skip reason, and the remaining salary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "admin_email",
+          "user_id",
+          "user_email",
+          "amount_kobo",
+          "confirmed_kobo",
+          "reference",
+          "status",
+          "error",
+          "created_at",
+          "split"
+        ],
+        "title": "AdminRunOut"
+      },
+      "AdminSalaryTx": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_email": {
+            "type": "string",
+            "title": "User Email"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo"
+          },
+          "provider_reference": {
+            "type": "string",
+            "title": "Provider Reference"
+          },
+          "sender_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Name"
+          },
+          "is_test": {
+            "type": "boolean",
+            "title": "Is Test"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Received At"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "split_status": {
+            "type": "string",
+            "title": "Split Status",
+            "description": "unsplit | pending | successful | partially_completed | failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "user_email",
+          "amount_kobo",
+          "provider_reference",
+          "sender_name",
+          "is_test",
+          "received_at",
+          "cycle_id",
+          "split_status"
+        ],
+        "title": "AdminSalaryTx"
+      },
+      "AdminTokenOut": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in",
+          "session_id"
+        ],
+        "title": "AdminTokenOut"
+      },
+      "AdminUserDetail": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/AdminUserRow"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "expected_salary_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Salary Day"
+          },
+          "salary_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalletOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/WalletOut"
+            },
+            "type": "array",
+            "title": "Wallets"
+          },
+          "beneficiaries": {
+            "items": {
+              "$ref": "#/components/schemas/BeneficiaryOut"
+            },
+            "type": "array",
+            "title": "Beneficiaries"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRuleRow"
+            },
+            "type": "array",
+            "title": "Rules"
+          },
+          "salary_transactions": {
+            "items": {
+              "$ref": "#/components/schemas/AdminSalaryTx"
+            },
+            "type": "array",
+            "title": "Salary Transactions"
+          },
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/CycleOut"
+            },
+            "type": "array",
+            "title": "Executions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user",
+          "phone",
+          "expected_salary_day",
+          "salary_account",
+          "wallets",
+          "beneficiaries",
+          "rules",
+          "salary_transactions",
+          "executions"
+        ],
+        "title": "AdminUserDetail"
+      },
+      "AdminUserRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
+          },
+          "verification_status": {
+            "type": "string",
+            "title": "Verification Status",
+            "description": "The user's overall KYC status"
+          },
+          "kyc_tier": {
+            "type": "integer",
+            "title": "Kyc Tier"
+          },
+          "salary_account_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Account Status"
+          },
+          "eligible_for_pay_in": {
+            "type": "boolean",
+            "title": "Eligible For Pay In"
+          },
+          "ineligible_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ineligible Reason"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "full_name",
+          "country",
+          "email_verified",
+          "verification_status",
+          "kyc_tier",
+          "salary_account_status",
+          "eligible_for_pay_in",
+          "ineligible_reason",
+          "created_at"
+        ],
+        "title": "AdminUserRow"
+      },
       "AuditOut": {
         "properties": {
           "id": {
@@ -2915,13 +5251,145 @@
         ],
         "title": "BankOut"
       },
+      "BeneficiaryDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
+          },
+          "bank_code": {
+            "type": "string",
+            "title": "Bank Code"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "account_number": {
+            "type": "string",
+            "title": "Account Number",
+            "description": "Masked (******6789) unless ?reveal=true on the detail view"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "name_verified": {
+            "type": "boolean",
+            "title": "Name Verified"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "total_sent_kobo": {
+            "type": "integer",
+            "title": "Total Sent Kobo"
+          },
+          "transfers": {
+            "items": {
+              "$ref": "#/components/schemas/PayoutOut"
+            },
+            "type": "array",
+            "title": "Transfers",
+            "description": "Recent transfers, newest first; full list at GET /v1/payouts?beneficiary_id="
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "category",
+          "narration",
+          "bank_code",
+          "bank_name",
+          "account_number",
+          "account_name",
+          "name_verified",
+          "created_at",
+          "total_sent_kobo",
+          "transfers"
+        ],
+        "title": "BeneficiaryDetailOut"
+      },
       "BeneficiaryIn": {
         "properties": {
           "label": {
             "type": "string",
             "maxLength": 100,
             "minLength": 1,
-            "title": "Label"
+            "title": "Label",
+            "description": "Beneficiary name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "family",
+              "personal",
+              "rent",
+              "utilities",
+              "education",
+              "bills",
+              "other"
+            ],
+            "title": "Category"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration",
+            "description": "Sent with each transfer"
           },
           "bank_code": {
             "type": "string",
@@ -2950,6 +5418,7 @@
         "type": "object",
         "required": [
           "label",
+          "category",
           "bank_code",
           "account_number"
         ],
@@ -2964,6 +5433,28 @@
           "label": {
             "type": "string",
             "title": "Label"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
           },
           "bank_code": {
             "type": "string",
@@ -2982,7 +5473,8 @@
           },
           "account_number": {
             "type": "string",
-            "title": "Account Number"
+            "title": "Account Number",
+            "description": "Masked (******6789) unless ?reveal=true on the detail view"
           },
           "account_name": {
             "type": "string",
@@ -2991,6 +5483,16 @@
           "name_verified": {
             "type": "boolean",
             "title": "Name Verified"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -3002,6 +5504,8 @@
         "required": [
           "id",
           "label",
+          "category",
+          "narration",
           "bank_code",
           "bank_name",
           "account_number",
@@ -3014,16 +5518,90 @@
       "BeneficiaryUpdateIn": {
         "properties": {
           "label": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Label"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "family",
+                  "personal",
+                  "rent",
+                  "utilities",
+                  "education",
+                  "bills",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "narration": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Narration"
+          },
+          "bank_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{3,6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Code"
+          },
+          "account_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{10}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number",
+            "description": "With bank_code: the new account is looked up again"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name",
+            "description": "Test mode only, as on create"
           }
         },
         "type": "object",
-        "required": [
-          "label"
-        ],
         "title": "BeneficiaryUpdateIn"
       },
       "ChangePasswordIn": {
@@ -3096,6 +5674,67 @@
         ],
         "title": "CollectionDetails"
       },
+      "CountryOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "dial_code": {
+            "type": "string",
+            "title": "Dial Code"
+          },
+          "id_documents": {
+            "items": {
+              "$ref": "#/components/schemas/IdDocumentOut"
+            },
+            "type": "array",
+            "title": "Id Documents",
+            "description": "Choose one"
+          },
+          "extra_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra Fields",
+            "description": "Further identity fields this jurisdiction needs"
+          },
+          "liveness": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional"
+            ],
+            "title": "Liveness"
+          },
+          "verification_available": {
+            "type": "boolean",
+            "title": "Verification Available",
+            "description": "False: configured but not launched yet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "currency",
+          "dial_code",
+          "id_documents",
+          "extra_fields",
+          "liveness",
+          "verification_available"
+        ],
+        "title": "CountryOut"
+      },
       "CycleDetailOut": {
         "properties": {
           "id": {
@@ -3108,23 +5747,42 @@
           },
           "trigger": {
             "type": "string",
-            "title": "Trigger"
+            "title": "Trigger",
+            "description": "credit (automatic, on confirmed salary) | manual (Run Now) | admin (test pay-in)"
           },
           "status": {
             "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "description": "pending | successful | partially_completed | failed"
           },
           "base_kobo": {
             "type": "integer",
-            "title": "Base Kobo"
+            "title": "Base Kobo",
+            "description": "Salary split in this execution"
           },
           "allocated_kobo": {
             "type": "integer",
-            "title": "Allocated Kobo"
+            "title": "Allocated Kobo",
+            "description": "Reserved for rules when the split ran"
           },
           "remainder_kobo": {
             "type": "integer",
             "title": "Remainder Kobo"
+          },
+          "to_wallets_kobo": {
+            "type": "integer",
+            "title": "To Wallets Kobo",
+            "description": "Delivered to wallets"
+          },
+          "to_beneficiaries_kobo": {
+            "type": "integer",
+            "title": "To Beneficiaries Kobo",
+            "description": "Delivered to beneficiaries"
+          },
+          "in_flight_kobo": {
+            "type": "integer",
+            "title": "In Flight Kobo",
+            "description": "Awaiting the bank"
           },
           "created_at": {
             "type": "string",
@@ -3160,6 +5818,9 @@
           "base_kobo",
           "allocated_kobo",
           "remainder_kobo",
+          "to_wallets_kobo",
+          "to_beneficiaries_kobo",
+          "in_flight_kobo",
           "created_at",
           "completed_at",
           "payouts"
@@ -3178,23 +5839,42 @@
           },
           "trigger": {
             "type": "string",
-            "title": "Trigger"
+            "title": "Trigger",
+            "description": "credit (automatic, on confirmed salary) | manual (Run Now) | admin (test pay-in)"
           },
           "status": {
             "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "description": "pending | successful | partially_completed | failed"
           },
           "base_kobo": {
             "type": "integer",
-            "title": "Base Kobo"
+            "title": "Base Kobo",
+            "description": "Salary split in this execution"
           },
           "allocated_kobo": {
             "type": "integer",
-            "title": "Allocated Kobo"
+            "title": "Allocated Kobo",
+            "description": "Reserved for rules when the split ran"
           },
           "remainder_kobo": {
             "type": "integer",
             "title": "Remainder Kobo"
+          },
+          "to_wallets_kobo": {
+            "type": "integer",
+            "title": "To Wallets Kobo",
+            "description": "Delivered to wallets"
+          },
+          "to_beneficiaries_kobo": {
+            "type": "integer",
+            "title": "To Beneficiaries Kobo",
+            "description": "Delivered to beneficiaries"
+          },
+          "in_flight_kobo": {
+            "type": "integer",
+            "title": "In Flight Kobo",
+            "description": "Awaiting the bank"
           },
           "created_at": {
             "type": "string",
@@ -3223,6 +5903,9 @@
           "base_kobo",
           "allocated_kobo",
           "remainder_kobo",
+          "to_wallets_kobo",
+          "to_beneficiaries_kobo",
+          "in_flight_kobo",
           "created_at",
           "completed_at"
         ],
@@ -3230,6 +5913,29 @@
       },
       "DashboardOut": {
         "properties": {
+          "this_month": {
+            "$ref": "#/components/schemas/PeriodSummary"
+          },
+          "salary_remaining_kobo": {
+            "type": "integer",
+            "title": "Salary Remaining Kobo",
+            "description": "Balance of the salary (collection) account"
+          },
+          "total_wallet_balance_kobo": {
+            "type": "integer",
+            "title": "Total Wallet Balance Kobo"
+          },
+          "wallets": {
+            "items": {
+              "$ref": "#/components/schemas/WalletOut"
+            },
+            "type": "array",
+            "title": "Wallets"
+          },
+          "onboarding": {
+            "$ref": "#/components/schemas/OnboardingOut",
+            "description": "Setup prompts: what is left and what stays locked until verified"
+          },
           "verification": {
             "$ref": "#/components/schemas/DashboardVerification"
           },
@@ -3273,6 +5979,11 @@
         },
         "type": "object",
         "required": [
+          "this_month",
+          "salary_remaining_kobo",
+          "total_wallet_balance_kobo",
+          "wallets",
+          "onboarding",
           "verification",
           "balances",
           "collection_account",
@@ -3328,6 +6039,21 @@
         ],
         "title": "DashboardVerification"
       },
+      "EmailCodeIn": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "description": "The 6-digit code from the verification email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "EmailCodeIn"
+      },
       "ForgotPasswordIn": {
         "properties": {
           "email": {
@@ -3355,27 +6081,59 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "IdDocumentOut": {
+        "properties": {
+          "id_type": {
+            "type": "string",
+            "title": "Id Type"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "pattern": {
+            "type": "string",
+            "title": "Pattern"
+          },
+          "hint": {
+            "type": "string",
+            "title": "Hint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id_type",
+          "label",
+          "pattern",
+          "hint"
+        ],
+        "title": "IdDocumentOut"
+      },
       "IdentityIn": {
         "properties": {
           "id_type": {
             "type": "string",
-            "enum": [
-              "bvn",
-              "nin"
-            ],
-            "title": "Id Type"
+            "title": "Id Type",
+            "description": "One of the country's id_documents (Nigeria: bvn or nin)"
           },
           "id_number": {
             "type": "string",
-            "pattern": "^\\d{11}$",
+            "maxLength": 40,
+            "minLength": 5,
             "title": "Id Number"
           },
           "country": {
-            "type": "string",
-            "pattern": "^[A-Za-z]{2}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Country",
-            "description": "ISO country code; picks the regional verification provider",
-            "default": "NG"
+            "description": "Optional; must match your profile country, which picks the provider"
           }
         },
         "type": "object",
@@ -3454,6 +6212,31 @@
       },
       "KycStatusOut": {
         "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "in_progress",
+              "pending_review",
+              "action_required",
+              "approved",
+              "rejected",
+              "reverification_required"
+            ],
+            "title": "Status",
+            "description": "Overall KYC status. approved only once every mandatory check has passed"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
           "verification_status": {
             "type": "string",
             "enum": [
@@ -3537,6 +6320,8 @@
         },
         "type": "object",
         "required": [
+          "status",
+          "country",
           "verification_status",
           "liveness_status",
           "tier",
@@ -3577,6 +6362,63 @@
           "balance_after_kobo"
         ],
         "title": "LineOut"
+      },
+      "LinkedRule": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "amount_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Kobo"
+          },
+          "basis_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Points"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "kind",
+          "amount_kobo",
+          "basis_points",
+          "priority"
+        ],
+        "title": "LinkedRule"
       },
       "LivenessIn": {
         "properties": {
@@ -3627,19 +6469,65 @@
         ],
         "title": "Message"
       },
+      "MoveQuoteOut": {
+        "properties": {
+          "source_wallet": {
+            "type": "string",
+            "title": "Source Wallet"
+          },
+          "destination": {
+            "type": "string",
+            "title": "Destination",
+            "description": "Your salary account"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo"
+          },
+          "fee_kobo": {
+            "type": "integer",
+            "title": "Fee Kobo"
+          },
+          "available_kobo": {
+            "type": "integer",
+            "title": "Available Kobo"
+          },
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_wallet",
+          "destination",
+          "amount_kobo",
+          "fee_kobo",
+          "available_kobo",
+          "allowed",
+          "reason"
+        ],
+        "title": "MoveQuoteOut"
+      },
       "NextSplitOut": {
         "properties": {
-          "mode": {
-            "type": "string",
-            "enum": [
-              "on_credit",
-              "pay_day",
-              "on_credit_and_pay_day",
-              "manual_only"
-            ],
-            "title": "Mode"
+          "automatic": {
+            "type": "boolean",
+            "title": "Automatic",
+            "description": "Splits run as soon as salary is confirmed"
           },
-          "next_date": {
+          "expected_salary_date": {
             "anyOf": [
               {
                 "type": "string",
@@ -3649,13 +6537,41 @@
                 "type": "null"
               }
             ],
-            "title": "Next Date",
-            "description": "Next scheduled pay day (Lagos), if a pay day is set"
+            "title": "Expected Salary Date",
+            "description": "Expected, not confirmed (Lagos)"
+          },
+          "expected_split_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Split Date",
+            "description": "The split follows the salary, once it arrives"
+          },
+          "salary_status": {
+            "type": "string",
+            "enum": [
+              "received",
+              "awaited",
+              "expected",
+              "not_set"
+            ],
+            "title": "Salary Status",
+            "description": "received this month | awaited (expected date passed, nothing yet) | expected | not_set"
           },
           "unsplit_income_kobo": {
             "type": "integer",
             "title": "Unsplit Income Kobo",
-            "description": "Income waiting in the collection account"
+            "description": "Confirmed income not yet split"
+          },
+          "run_now_available": {
+            "type": "boolean",
+            "title": "Run Now Available"
           },
           "active_rules": {
             "type": "integer",
@@ -3675,9 +6591,12 @@
         },
         "type": "object",
         "required": [
-          "mode",
-          "next_date",
+          "automatic",
+          "expected_salary_date",
+          "expected_split_date",
+          "salary_status",
           "unsplit_income_kobo",
+          "run_now_available",
           "active_rules",
           "expected_income_kobo"
         ],
@@ -3742,6 +6661,272 @@
           "created_at"
         ],
         "title": "NotificationOut"
+      },
+      "NotificationPrefsIn": {
+        "properties": {
+          "email": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Email",
+            "description": "Topic key -> on/off, e.g. {\"receipts\": false}"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "NotificationPrefsIn"
+      },
+      "NotificationPrefsOut": {
+        "properties": {
+          "optional": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationTopic"
+            },
+            "type": "array",
+            "title": "Optional"
+          },
+          "mandatory": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mandatory",
+            "description": "Always sent; can't be switched off"
+          },
+          "channels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Channels",
+            "description": "Channel availability at launch"
+          }
+        },
+        "type": "object",
+        "required": [
+          "optional",
+          "mandatory",
+          "channels"
+        ],
+        "title": "NotificationPrefsOut"
+      },
+      "NotificationTopic": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "email": {
+            "type": "boolean",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "description",
+          "email"
+        ],
+        "title": "NotificationTopic"
+      },
+      "OnboardingOut": {
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "Every required step is done"
+          },
+          "can_transact": {
+            "type": "boolean",
+            "title": "Can Transact",
+            "description": "Verified, with a salary account: financial actions are unlocked"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "restricted_until_verified": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restricted Until Verified"
+          }
+        },
+        "type": "object",
+        "required": [
+          "complete",
+          "can_transact",
+          "next_step",
+          "steps",
+          "restricted_until_verified"
+        ],
+        "title": "OnboardingOut"
+      },
+      "OnboardingStep": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "email",
+              "profile",
+              "identity",
+              "liveness",
+              "salary_account",
+              "salary_date",
+              "destination",
+              "rule"
+            ],
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "todo",
+              "blocked",
+              "optional"
+            ],
+            "title": "Status"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "description": "The endpoint that completes the step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "status",
+          "action"
+        ],
+        "title": "OnboardingStep"
+      },
+      "Page_AdminRunOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminRunOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AdminRunOut]"
+      },
+      "Page_AdminSalaryTx_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminSalaryTx"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AdminSalaryTx]"
+      },
+      "Page_AdminUserRow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AdminUserRow]"
       },
       "Page_AuditOut_": {
         "properties": {
@@ -3994,21 +7179,64 @@
         ],
         "title": "PayInOut"
       },
+      "PayInReviewOut": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/AdminUserRow"
+          },
+          "salary_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalletOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOut"
+            },
+            "type": "array",
+            "title": "Active Rules"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviewOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filled when amount_kobo is given"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user",
+          "salary_account",
+          "active_rules",
+          "preview"
+        ],
+        "title": "PayInReviewOut"
+      },
       "PayScheduleIn": {
         "properties": {
-          "pay_day": {
+          "expected_salary_day": {
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 28.0,
+                "maximum": 31.0,
                 "minimum": 1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Pay Day",
-            "description": "Day of month (Lagos time) to run the split"
+            "title": "Expected Salary Day",
+            "description": "Day of the month salary normally arrives (Lagos). In shorter months the last day is used. An estimate for display and reminders: it never starts a split by itself."
           },
           "expected_income_kobo": {
             "anyOf": [
@@ -4025,6 +7253,7 @@
           "auto_split_on_credit": {
             "type": "boolean",
             "title": "Auto Split On Credit",
+            "description": "Split automatically as soon as salary is confirmed",
             "default": true
           }
         },
@@ -4089,7 +7318,29 @@
           },
           "amount_kobo": {
             "type": "integer",
-            "title": "Amount Kobo"
+            "title": "Amount Kobo",
+            "description": "Same as requested_kobo"
+          },
+          "requested_kobo": {
+            "type": "integer",
+            "title": "Requested Kobo"
+          },
+          "available_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Kobo",
+            "description": "Funds left when this rule's turn came"
+          },
+          "allocated_kobo": {
+            "type": "integer",
+            "title": "Allocated Kobo",
+            "description": "What the rule actually got (0 if skipped, failed or reversed)"
           },
           "fee_kobo": {
             "type": "integer",
@@ -4097,7 +7348,8 @@
           },
           "status": {
             "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "description": "pending | retrying | success | failed | reversed | skipped"
           },
           "reference": {
             "type": "string",
@@ -4147,6 +7399,9 @@
           "wallet_id",
           "recipient",
           "amount_kobo",
+          "requested_kobo",
+          "available_kobo",
+          "allocated_kobo",
           "fee_kobo",
           "status",
           "reference",
@@ -4156,6 +7411,54 @@
           "completed_at"
         ],
         "title": "PayoutOut"
+      },
+      "PeriodSummary": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "e.g. 'December 2026 (Lagos)'"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "salary_received_kobo": {
+            "type": "integer",
+            "title": "Salary Received Kobo",
+            "description": "Confirmed income only; internal moves are never counted"
+          },
+          "allocated_kobo": {
+            "type": "integer",
+            "title": "Allocated Kobo",
+            "description": "Delivered by splits (successful only)"
+          },
+          "to_wallets_kobo": {
+            "type": "integer",
+            "title": "To Wallets Kobo"
+          },
+          "to_beneficiaries_kobo": {
+            "type": "integer",
+            "title": "To Beneficiaries Kobo"
+          },
+          "pending_kobo": {
+            "type": "integer",
+            "title": "Pending Kobo",
+            "description": "Sent and awaiting the bank: not counted as delivered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "from_date",
+          "salary_received_kobo",
+          "allocated_kobo",
+          "to_wallets_kobo",
+          "to_beneficiaries_kobo",
+          "pending_kobo"
+        ],
+        "title": "PeriodSummary"
       },
       "PreviewLine": {
         "properties": {
@@ -4170,6 +7473,11 @@
           "requested_kobo": {
             "type": "integer",
             "title": "Requested Kobo"
+          },
+          "available_kobo": {
+            "type": "integer",
+            "title": "Available Kobo",
+            "description": "Funds left when this rule's turn came"
           },
           "amount_kobo": {
             "type": "integer",
@@ -4196,6 +7504,7 @@
           "rule_id",
           "rule_name",
           "requested_kobo",
+          "available_kobo",
           "amount_kobo",
           "status",
           "reason"
@@ -4204,6 +7513,16 @@
       },
       "PreviewOut": {
         "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "amount",
+              "expected_income",
+              "unsplit_income"
+            ],
+            "title": "Source",
+            "default": "amount"
+          },
           "base_kobo": {
             "type": "integer",
             "title": "Base Kobo"
@@ -4235,30 +7554,59 @@
       },
       "ProfileUpdateIn": {
         "properties": {
-          "full_name": {
+          "first_name": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 200,
-                "minLength": 2
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[^\\d@<>]{1,100}$"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Full Name"
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[^\\d@<>]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country",
+            "description": "See GET /v1/countries"
           },
           "phone": {
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^\\+?\\d{10,14}$"
+                "maxLength": 20
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Phone"
+            "title": "Phone",
+            "description": "Validated for the country and stored as +<dial code><number>"
           }
         },
         "type": "object",
@@ -4445,6 +7793,157 @@
         ],
         "title": "ResetPasswordIn"
       },
+      "RuleDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "amount_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Kobo"
+          },
+          "basis_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Points"
+          },
+          "destination_type": {
+            "type": "string",
+            "title": "Destination Type"
+          },
+          "beneficiary_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beneficiary Id"
+          },
+          "wallet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Id"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "paused"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "destination_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Name"
+          },
+          "destination_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Category"
+          },
+          "can_execute": {
+            "type": "boolean",
+            "title": "Can Execute",
+            "default": false
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason",
+            "description": "Why this rule would not run right now, if it would not"
+          },
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/PayoutOut"
+            },
+            "type": "array",
+            "title": "Executions",
+            "description": "This rule's results in past splits, newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "amount_kobo",
+          "basis_points",
+          "destination_type",
+          "beneficiary_id",
+          "wallet_id",
+          "priority",
+          "status",
+          "created_at",
+          "updated_at",
+          "executions"
+        ],
+        "title": "RuleDetailOut"
+      },
       "RuleIn": {
         "properties": {
           "name": {
@@ -4519,22 +8018,18 @@
           },
           "priority": {
             "type": "integer",
-            "maximum": 10000.0,
-            "minimum": 0.0,
+            "maximum": 10.0,
+            "minimum": 1.0,
             "title": "Priority",
-            "default": 100
-          },
-          "active": {
-            "type": "boolean",
-            "title": "Active",
-            "default": true
+            "description": "1 runs first, 10 last; ties go to the older rule"
           }
         },
         "type": "object",
         "required": [
           "name",
           "kind",
-          "destination_type"
+          "destination_type",
+          "priority"
         ],
         "title": "RuleIn"
       },
@@ -4604,9 +8099,14 @@
             "type": "integer",
             "title": "Priority"
           },
-          "active": {
-            "type": "boolean",
-            "title": "Active"
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "paused"
+            ],
+            "title": "Status"
           },
           "created_at": {
             "type": "string",
@@ -4617,6 +8117,45 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "destination_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Name"
+          },
+          "destination_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Category"
+          },
+          "can_execute": {
+            "type": "boolean",
+            "title": "Can Execute",
+            "default": false
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason",
+            "description": "Why this rule would not run right now, if it would not"
           }
         },
         "type": "object",
@@ -4630,7 +8169,7 @@
           "beneficiary_id",
           "wallet_id",
           "priority",
-          "active",
+          "status",
           "created_at",
           "updated_at"
         ],
@@ -4698,6 +8237,20 @@
       },
       "SignupIn": {
         "properties": {
+          "first_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\d@<>]{1,100}$",
+            "title": "First Name"
+          },
+          "last_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\d@<>]{1,100}$",
+            "title": "Last Name"
+          },
           "email": {
             "type": "string",
             "format": "email",
@@ -4707,32 +8260,22 @@
             "type": "string",
             "maxLength": 128,
             "minLength": 8,
-            "title": "Password"
+            "title": "Password",
+            "description": "At least 8 characters, including a letter and a digit"
           },
-          "full_name": {
+          "confirm_password": {
             "type": "string",
-            "maxLength": 200,
-            "minLength": 2,
-            "title": "Full Name"
-          },
-          "phone": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\+?\\d{10,14}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone"
+            "maxLength": 128,
+            "title": "Confirm Password"
           }
         },
         "type": "object",
         "required": [
+          "first_name",
+          "last_name",
           "email",
           "password",
-          "full_name"
+          "confirm_password"
         ],
         "title": "SignupIn"
       },
@@ -4873,7 +8416,13 @@
           },
           "kind": {
             "type": "string",
-            "title": "Kind"
+            "title": "Kind",
+            "description": "Ledger entry kind"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "description": "salary_received | wallet_allocation | beneficiary_transfer | wallet_to_salary | fee | refund | reversal | adjustment"
           },
           "description": {
             "type": "string",
@@ -4888,6 +8437,93 @@
             "type": "string",
             "title": "Status",
             "description": "pending | retrying | success | failed | reversed (the payout's status for payout entries; income and adjustments are success)"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "salary, wallet or beneficiary"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          },
+          "rule_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Name"
+          },
+          "provider_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Reference"
+          },
+          "fee_kobo": {
+            "type": "integer",
+            "title": "Fee Kobo"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "receipt_available": {
+            "type": "boolean",
+            "title": "Receipt Available",
+            "description": "GET /v1/payouts/{payout_id}/receipt (format=pdf to download)"
           },
           "cycle_id": {
             "anyOf": [
@@ -4940,9 +8576,19 @@
           "id",
           "reference",
           "kind",
+          "type",
           "description",
           "amount_kobo",
           "status",
+          "source",
+          "destination",
+          "category",
+          "rule_id",
+          "rule_name",
+          "provider_reference",
+          "fee_kobo",
+          "failure_reason",
+          "receipt_available",
           "cycle_id",
           "payout_id",
           "pay_in_id",
@@ -4961,9 +8607,46 @@
             "type": "string",
             "title": "Email"
           },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
           "full_name": {
             "type": "string",
             "title": "Full Name"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
           },
           "phone": {
             "anyOf": [
@@ -5002,7 +8685,7 @@
             ],
             "title": "Kyc Id Last4"
           },
-          "pay_day": {
+          "expected_salary_day": {
             "anyOf": [
               {
                 "type": "integer"
@@ -5011,7 +8694,7 @@
                 "type": "null"
               }
             ],
-            "title": "Pay Day"
+            "title": "Expected Salary Day"
           },
           "expected_income_kobo": {
             "anyOf": [
@@ -5038,12 +8721,16 @@
         "required": [
           "id",
           "email",
+          "email_verified",
+          "first_name",
+          "last_name",
           "full_name",
+          "country",
           "phone",
           "kyc_tier",
           "kyc_id_type",
           "kyc_id_last4",
-          "pay_day",
+          "expected_salary_day",
           "expected_income_kobo",
           "auto_split_on_credit",
           "created_at"
@@ -5090,6 +8777,192 @@
         ],
         "title": "ValidationError"
       },
+      "WalletDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "target_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Kobo"
+          },
+          "target_progress_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Progress Percent",
+            "description": "Balance / target, when a target is set"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wallet's split rule; null means create one"
+          },
+          "provider_status": {
+            "type": "string",
+            "title": "Provider Status"
+          },
+          "account_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "balance_kobo": {
+            "type": "integer",
+            "title": "Balance Kobo",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "total_allocated_kobo": {
+            "type": "integer",
+            "title": "Total Allocated Kobo",
+            "description": "Received from salary splits, all time"
+          },
+          "total_moved_to_salary_kobo": {
+            "type": "integer",
+            "title": "Total Moved To Salary Kobo",
+            "description": "Moved back to the salary account, all time"
+          },
+          "pending_kobo": {
+            "type": "integer",
+            "title": "Pending Kobo",
+            "description": "Moves back to the salary account still awaiting confirmation"
+          },
+          "available_kobo": {
+            "type": "integer",
+            "title": "Available Kobo",
+            "description": "Balance minus pending moves"
+          },
+          "recent_activity": {
+            "items": {
+              "$ref": "#/components/schemas/TransactionOut"
+            },
+            "type": "array",
+            "title": "Recent Activity"
+          },
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/WalletMovementOut"
+            },
+            "type": "array",
+            "title": "Movements"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "category",
+          "description",
+          "target_kobo",
+          "provider_status",
+          "account_number",
+          "bank_name",
+          "account_name",
+          "failure_reason",
+          "created_at",
+          "total_allocated_kobo",
+          "total_moved_to_salary_kobo",
+          "pending_kobo",
+          "available_kobo",
+          "recent_activity",
+          "movements"
+        ],
+        "title": "WalletDetailOut"
+      },
       "WalletIn": {
         "properties": {
           "name": {
@@ -5097,6 +8970,20 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "savings",
+              "emergency",
+              "rent",
+              "bills",
+              "education",
+              "travel",
+              "investment",
+              "other"
+            ],
+            "title": "Category"
           },
           "target_kobo": {
             "anyOf": [
@@ -5108,14 +8995,112 @@
                 "type": "null"
               }
             ],
-            "title": "Target Kobo"
+            "title": "Target Kobo",
+            "description": "Optional and informational: never locks funds"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           }
         },
         "type": "object",
         "required": [
-          "name"
+          "name",
+          "category"
         ],
         "title": "WalletIn"
+      },
+      "WalletMovementIn": {
+        "properties": {
+          "amount_kobo": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Kobo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount_kobo"
+        ],
+        "title": "WalletMovementIn"
+      },
+      "WalletMovementOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "wallet_id": {
+            "type": "string",
+            "title": "Wallet Id"
+          },
+          "amount_kobo": {
+            "type": "integer",
+            "title": "Amount Kobo"
+          },
+          "fee_kobo": {
+            "type": "integer",
+            "title": "Fee Kobo"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "pending | success | failed"
+          },
+          "reference": {
+            "type": "string",
+            "title": "Reference"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "wallet_id",
+          "amount_kobo",
+          "fee_kobo",
+          "status",
+          "reference",
+          "failure_reason",
+          "created_at",
+          "completed_at"
+        ],
+        "title": "WalletMovementOut"
       },
       "WalletOut": {
         "properties": {
@@ -5131,6 +9116,28 @@
             "type": "string",
             "title": "Name"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "target_kobo": {
             "anyOf": [
               {
@@ -5141,6 +9148,29 @@
               }
             ],
             "title": "Target Kobo"
+          },
+          "target_progress_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Progress Percent",
+            "description": "Balance / target, when a target is set"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wallet's split rule; null means create one"
           },
           "provider_status": {
             "type": "string",
@@ -5206,6 +9236,8 @@
           "id",
           "kind",
           "name",
+          "category",
+          "description",
           "target_kobo",
           "provider_status",
           "account_number",
@@ -5231,6 +9263,27 @@
             ],
             "title": "Name"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "savings",
+                  "emergency",
+                  "rent",
+                  "bills",
+                  "education",
+                  "travel",
+                  "investment",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "target_kobo": {
             "anyOf": [
               {
@@ -5241,7 +9294,20 @@
                 "type": "null"
               }
             ],
-            "title": "Target Kobo"
+            "title": "Target Kobo",
+            "description": "Send null to remove the target"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           }
         },
         "type": "object",
