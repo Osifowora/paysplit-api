@@ -49,6 +49,18 @@ def provision(db: Session, payments: PaymentProvider, user: User, wallet: Wallet
     return wallet
 
 
+def open_pending_wallets(db: Session, payments: PaymentProvider, user: User) -> None:
+    """Open, at the bank, the wallets a user set up before verification. Failures stay visible on the wallet
+    (provider_status failed) and can be retried with POST /v1/wallets/{id}/retry-provisioning."""
+    for w in db.scalars(select(Wallet).where(Wallet.user_id == user.id, Wallet.kind == "savings",
+                                             Wallet.archived_at.is_(None), Wallet.provider_status == "pending",
+                                             Wallet.provider_id.is_(None))).all():
+        try:
+            provision(db, payments, user, w)
+        except AppError:
+            pass
+
+
 def get_collection_wallet(db: Session, user_id: str) -> Wallet | None:
     return db.scalar(select(Wallet).where(Wallet.user_id == user_id, Wallet.kind == "collection"))
 

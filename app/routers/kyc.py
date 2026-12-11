@@ -1,4 +1,5 @@
 import logging
+import re
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
@@ -9,13 +10,14 @@ from app.db import get_db
 from app.deps import client_ip, get_current_user
 from app.errors import AppError
 from app.models import KycCheck, User
+from app.regions import REGIONS
 from app.schemas import IdentityIn, KycCheckOut, KycStatusOut, LivenessIn
 from app.security import decrypt_field, encrypt_field, rate_limiter
 from app.providers.base import ProviderError, UnsupportedRegion
 from app.providers.registry import SUPPORTED_COUNTRIES, payment_provider, verification_provider
 from app.services.engine import tier_daily_limit
 from app.services.notify import audit, notify
-from app.services.wallets import ensure_collection_wallet
+from app.services.wallets import ensure_collection_wallet, open_pending_wallets
 
 log = logging.getLogger("paysplit.kyc")
 router = APIRouter(prefix="/v1/kyc", tags=["KYC"])
@@ -38,10 +40,44 @@ def _outcome(passed: bool, last: KycCheck | None) -> str:
     return "rejected" if last is not None and last.status == "rejected" else "pending"
 
 
+def _overall(db: Session, user: User) -> tuple[str, str | None]:
+    """The PRD's overall status and the user's next step. Provider results are mapped onto one set:
+    approved only when every mandatory check passed; a provider outage or a fixable mismatch is
+    action_required, not a rejection."""
+    region = REGIONS.get(user.country or "")
+    if user.country is None or not user.phone:
+        return "not_started", "Add your country and phone number at PATCH /v1/me"
+    if region is None or not region.verification_available:
+        return "not_started", "Verification for your country isn't available yet"
+    ids = " or ".join(d.label for d in region.id_documents)
+    if user.kyc_tier >= 1:
+        if region.liveness == "required" and user.kyc_tier < 2:
+            live = db.scalar(select(KycCheck).where(KycCheck.user_id == user.id, KycCheck.check_type == "liveness")
+                             .order_by(KycCheck.created_at.desc()))
+            if live is None:
+                return "in_progress", "Complete the selfie liveness check at POST /v1/kyc/liveness"
+            return "action_required", "Your liveness check didn't pass; try again at POST /v1/kyc/liveness"
+        if user.kyc_tier < 2:
+            return "approved", "Optional: a selfie liveness check (POST /v1/kyc/liveness) raises your limits"
+        return "approved", None
+    last = db.scalar(select(KycCheck).where(KycCheck.user_id == user.id,
+                                            KycCheck.check_type.in_([d.id_type for d in region.id_documents]))
+                     .order_by(KycCheck.created_at.desc()))
+    if last is None:
+        return "not_started", f"Verify your {ids} at POST /v1/kyc/identity"
+    if last.status == "in_review":
+        return "pending_review", "Your details are being reviewed; we'll notify you"
+    if last.status == "error" or (last.failure_reason or "").startswith("Name"):
+        return "action_required", (f"Check your name matches your ID, then retry your {ids}"
+                                   if last.status == "rejected" else "The check couldn't finish; try again shortly")
+    if last.status == "rejected":
+        return "rejected", "We couldn't verify this ID. Contact support if you think this is wrong"
+    return "in_progress", f"Verify your {ids} at POST /v1/kyc/identity"
+
+
 def _status(db: Session, user: User) -> KycStatusOut:
-    next_step = {0: "Submit your BVN or NIN to POST /v1/kyc/identity",
-                 1: "Complete a selfie liveness check at POST /v1/kyc/liveness for higher limits"}.get(user.kyc_tier)
-    return KycStatusOut(
+    overall, next_step = _overall(db, user)
+    return KycStatusOut(status=overall, country=user.country,
         verification_status=_outcome(user.kyc_tier >= 1, _latest(db, user, ("bvn", "nin"))),
         liveness_status=_outcome(user.kyc_tier >= 2, _latest(db, user, ("liveness",))),
         tier=user.kyc_tier, id_type=user.kyc_id_type, id_last4=user.kyc_id_last4,
@@ -53,7 +89,9 @@ def _status(db: Session, user: User) -> KycStatusOut:
 @router.get("/status", response_model=KycStatusOut)
 def kyc_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.
-    Tier 2: BVN/NIN + selfie liveness, full limits. Statuses: pending | in_review | approved | rejected."""
+    Tier 2: BVN/NIN + selfie liveness, full limits. `status` is the overall PRD status (not_started,
+    in_progress, pending_review, action_required, approved, rejected, reverification_required); the
+    per-check statuses are pending | in_review | approved | rejected."""
     return _status(db, user)
 
 
@@ -65,19 +103,33 @@ def kyc_checks(user: User = Depends(get_current_user), db: Session = Depends(get
 @router.post("/identity", response_model=KycStatusOut)
 def verify_identity(body: IdentityIn, request: Request, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    """Verify a BVN or NIN with the regional KYC provider (Nigeria: Dojah, or Prembly). On success the user
-    reaches tier 1 and a collection account is opened."""
+    """Verify one identity document for your profile country (Nigeria: BVN or NIN, through Dojah or
+    Prembly). On success your identity is approved (tier 1), your salary account is opened and any wallets
+    you set up earlier are opened at the bank."""
     rate_limiter.check(f"kyc:{user.id}", limit=5, window_seconds=3600)
     if user.kyc_tier >= 1:
         raise AppError(409, "already_verified", "Identity is already verified")
+    if not user.country or not user.phone:
+        raise AppError(409, "profile_incomplete", "Add your country and phone number first (PATCH /v1/me)")
+    if body.country and body.country.upper() != user.country:
+        raise AppError(422, "country_mismatch", "Verify with the country on your profile")
+    region = REGIONS[user.country]
+    doc = next((d for d in region.id_documents if d.id_type == body.id_type), None)
+    if doc is None:
+        raise AppError(422, "invalid_id_type", f"For {region.name}, choose one of: "
+                       f"{', '.join(d.id_type for d in region.id_documents)}")
+    if not re.fullmatch(doc.pattern, body.id_number):
+        raise AppError(422, "invalid_id_number", f"A {doc.label} is {doc.hint}")
+    try:
+        if not region.verification_available:
+            raise UnsupportedRegion(user.country)
+        kyc = verification_provider(user.country)
+    except UnsupportedRegion:
+        raise AppError(422, "unsupported_region", f"Verification in {region.name} isn't available yet. "
+                       f"Available: {', '.join(SUPPORTED_COUNTRIES)}")
     last4 = body.id_number[-4:]
     check = KycCheck(user_id=user.id, check_type=body.id_type, status="error", id_last4=last4)
     db.add(check)
-    try:
-        kyc = verification_provider(body.country)
-    except UnsupportedRegion:
-        db.rollback()
-        raise AppError(422, "unsupported_region", f"Verification is available for: {', '.join(SUPPORTED_COUNTRIES)}")
     try:
         record = kyc.lookup_identity(body.id_type, body.id_number)
     except ProviderError as e:
@@ -115,6 +167,7 @@ def verify_identity(body: IdentityIn, request: Request, user: User = Depends(get
         ensure_collection_wallet(db, payment_provider(), user)
     except AppError as e:  # verification stands; the account can be opened later via POST /v1/collection-account
         log.warning("Collection account for %s not opened yet: %s", user.id, e.message)
+    open_pending_wallets(db, payment_provider(), user)
     return _status(db, user)
 
 

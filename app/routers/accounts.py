@@ -121,9 +121,8 @@ def list_wallets(user: User = Depends(get_current_user), db: Session = Depends(g
 @router.post("/wallets", response_model=WalletOut, status_code=status.HTTP_201_CREATED, tags=["Wallets"])
 def create_wallet(body: WalletIn, request: Request, user: User = Depends(get_current_user),
                   db: Session = Depends(get_db)):
-    """Create a savings wallet, held at the payment provider. Needs KYC tier 1."""
-    if user.kyc_tier < 1:
-        raise AppError(403, "kyc_required", "Verify your identity before creating wallets")
+    """Create a wallet, held at the payment provider. Before identity verification it is saved (status
+    `pending`) and opened at the bank automatically once you're verified; it can be used in draft rules."""
     wallet_id = new_id()
     w = Wallet(id=wallet_id, user_id=user.id, kind="savings", name=body.name.strip(), target_kobo=body.target_kobo,
                provider_reference=f"sav.{wallet_id}")
@@ -133,7 +132,8 @@ def create_wallet(body: WalletIn, request: Request, user: User = Depends(get_cur
     except IntegrityError:
         db.rollback()
         raise AppError(409, "wallet_exists", "You already have a wallet with this name")
-    provision(db, payment_provider(), user, w)
+    if user.kyc_tier >= 1:
+        provision(db, payment_provider(), user, w)
     audit(db, "wallet.created", user_id=user.id, target_type="wallet", target_id=w.id, ip=client_ip(request))
     db.commit()
     return _wallet_out(db, w)
@@ -172,6 +172,8 @@ def retry_wallet(wallet_id: str, user: User = Depends(get_current_user), db: Ses
     w = _own_wallet(db, user, wallet_id)
     if w.provider_status == "active":
         return _wallet_out(db, w)
+    if user.kyc_tier < 1:
+        raise AppError(403, "kyc_required", "The wallet opens at the bank once your identity is verified")
     provision(db, payment_provider(), user, w)
     return _wallet_out(db, w)
 
