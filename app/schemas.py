@@ -144,6 +144,22 @@ class CountryOut(BaseModel):
     verification_available: bool = Field(description="False: configured but not launched yet")
 
 
+class NotificationTopic(BaseModel):
+    key: str
+    description: str
+    email: bool
+
+
+class NotificationPrefsOut(BaseModel):
+    optional: list[NotificationTopic]
+    mandatory: list[str] = Field(description="Always sent; can't be switched off")
+    channels: dict[str, str] = Field(description="Channel availability at launch")
+
+
+class NotificationPrefsIn(BaseModel):
+    email: dict[str, bool] = Field(description="Topic key -> on/off, e.g. {\"receipts\": false}")
+
+
 class OnboardingStep(BaseModel):
     key: Literal["email", "profile", "identity", "liveness", "salary_account", "salary_date", "destination", "rule"]
     title: str
@@ -463,11 +479,22 @@ class LineOut(BaseModel):
 class TransactionOut(BaseModel):
     id: str
     reference: str
-    kind: str
+    kind: str = Field(description="Ledger entry kind")
+    type: str = Field(description="salary_received | wallet_allocation | beneficiary_transfer | wallet_to_salary | "
+                                  "fee | refund | reversal | adjustment")
     description: str
     amount_kobo: int = Field(description="Net effect on this user's money (collection + savings)")
     status: str = Field(description="pending | retrying | success | failed | reversed (the payout's status for "
                                     "payout entries; income and adjustments are success)")
+    source: str | None
+    destination: str | None
+    category: str | None = Field(description="salary, wallet or beneficiary")
+    rule_id: str | None
+    rule_name: str | None
+    provider_reference: str | None
+    fee_kobo: int
+    failure_reason: str | None
+    receipt_available: bool = Field(description="GET /v1/payouts/{payout_id}/receipt (format=pdf to download)")
     cycle_id: str | None
     payout_id: str | None
     pay_in_id: str | None
