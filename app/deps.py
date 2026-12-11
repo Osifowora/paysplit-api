@@ -38,12 +38,21 @@ def get_current_session(
     return session
 
 
-def get_current_user(
+def get_signed_in_user(
     session: AuthSession = Depends(get_current_session), db: Session = Depends(get_db)
 ) -> User:
+    """Any signed-in user, verified email or not (for verification, profile reads and sessions)."""
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise AppError(401, "unauthorized", "Account is not active")
+    return user
+
+
+def get_current_user(user: User = Depends(get_signed_in_user)) -> User:
+    """A signed-in user with a verified email: required for everything past sign-up."""
+    if user.email_verified_at is None:
+        raise AppError(403, "email_unverified", "Verify your email first: enter the code we sent you at "
+                       "POST /v1/auth/email/verify (or ask for a new one at POST /v1/auth/email/resend)")
     return user
 
 

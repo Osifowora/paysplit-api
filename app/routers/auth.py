@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, status
@@ -7,11 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.deps import _aware, client_ip, get_current_session, get_current_user
+from app.deps import _aware, client_ip, get_current_session, get_signed_in_user
 from app.errors import AppError, not_found
-from app.models import AuthSession, PasswordReset, User
+from app.models import AuthSession, EmailVerification, PasswordReset, User
 from app.schemas import (
     ChangePasswordIn,
+    EmailCodeIn,
     ForgotPasswordIn,
     LoginIn,
     Message,
@@ -47,12 +49,36 @@ def _issue(db: Session, user: User, request: Request) -> TokenOut:
     return TokenOut(access_token=access, refresh_token=refresh, expires_in=ttl, session_id=session.id)
 
 
+CODE_MINUTES = 30
+
+
+def _code_hash(user_id: str, code: str) -> str:
+    return sha256(f"{user_id}:{code}")
+
+
+def _send_verification(db: Session, user: User) -> None:
+    """Issue a fresh code (older ones stop working) and email it."""
+    db.execute(update(EmailVerification).where(EmailVerification.user_id == user.id,
+                                               EmailVerification.used_at.is_(None)).values(used_at=_now()))
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(EmailVerification(user_id=user.id, code_hash=_code_hash(user.id, code),
+                             expires_at=_now() + timedelta(minutes=CODE_MINUTES)))
+    db.commit()
+    send_email(user.email, "Verify your PaySplit email",
+               f"Hi {user.first_name or user.full_name},\n\nWelcome to PaySplit. Your email verification code is:"
+               f"\n\n{code}\n\nIt expires in {CODE_MINUTES} minutes. Enter it in the app (POST /v1/auth/email/verify)"
+               f". If you didn't create a PaySplit account, ignore this email.\n\n- PaySplit")
+
+
 @router.post("/signup", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
 def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
-    """Create an account and start a session."""
+    """Create an account (first name, last name, email, password and confirm password) and start a session.
+    A 6-digit code is emailed; everything except verification and profile reads needs it
+    (403 `email_unverified`). An email that is already registered gets 409 and nothing changes."""
     rate_limiter.check(f"signup:{client_ip(request)}", limit=10, window_seconds=3600)
+    first, last = body.first_name.strip(), body.last_name.strip()
     user = User(email=body.email.lower(), password_hash=hash_password(body.password),
-                full_name=body.full_name.strip(), phone=body.phone)
+                first_name=first, last_name=last, full_name=f"{first} {last}")
     db.add(user)
     try:
         db.flush()
@@ -62,10 +88,44 @@ def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
     tokens = _issue(db, user, request)
     audit(db, "auth.signup", user_id=user.id, ip=client_ip(request))
     db.commit()
-    send_email(user.email, "Welcome to PaySplit",
-               f"Hi {user.full_name},\n\nYour PaySplit account is ready. Verify your identity to open "
-               f"your collection account.\n\n- PaySplit")
+    _send_verification(db, user)
     return tokens
+
+
+@router.post("/email/verify", response_model=UserOut)
+def verify_email(body: EmailCodeIn, request: Request, user: User = Depends(get_signed_in_user),
+                 db: Session = Depends(get_db)):
+    """Confirm the email with the 6-digit code. Wrong, expired or used codes don't verify; each code
+    allows 5 tries."""
+    rate_limiter.check(f"email-verify:{user.id}", limit=10, window_seconds=900)
+    if user.email_verified_at is not None:
+        return user
+    ev = db.scalar(select(EmailVerification).where(EmailVerification.user_id == user.id,
+                                                   EmailVerification.used_at.is_(None))
+                   .order_by(EmailVerification.created_at.desc()))
+    if ev is None or _aware(ev.expires_at) <= _now() or ev.attempts >= 5:
+        raise AppError(400, "code_expired", "This code has expired; ask for a new one at POST /v1/auth/email/resend")
+    if not secrets.compare_digest(ev.code_hash, _code_hash(user.id, body.code)):
+        ev.attempts += 1
+        db.commit()
+        raise AppError(400, "invalid_code", "That code is not correct", {"attempts_left": max(0, 5 - ev.attempts)})
+    ev.used_at = user.email_verified_at = _now()
+    audit(db, "auth.email_verified", user_id=user.id, ip=client_ip(request))
+    notify(db, user, "account.welcome", "Welcome to PaySplit",
+           "Your email is verified. Next: add your country and phone number, then verify your identity to get "
+           "your dedicated salary account. You can set up wallets, beneficiaries and draft rules meanwhile.")
+    db.commit()
+    return user
+
+
+@router.post("/email/resend", response_model=Message, status_code=status.HTTP_202_ACCEPTED)
+def resend_email_code(user: User = Depends(get_signed_in_user), db: Session = Depends(get_db)):
+    """Send a new verification code (3 per 15 minutes). The previous code stops working."""
+    if user.email_verified_at is not None:
+        return Message(message="Your email is already verified")
+    rate_limiter.check(f"email-resend:{user.id}", limit=3, window_seconds=900)
+    _send_verification(db, user)
+    return Message(message="A new code is on its way")
 
 
 @router.post("/login", response_model=TokenOut)
@@ -178,7 +238,7 @@ def reset_password(body: ResetPasswordIn, request: Request, db: Session = Depend
 
 @router.post("/password/change", response_model=Message)
 def change_password(body: ChangePasswordIn, request: Request, session: AuthSession = Depends(get_current_session),
-                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+                    user: User = Depends(get_signed_in_user), db: Session = Depends(get_db)):
     if not verify_password(body.current_password, user.password_hash):
         raise AppError(400, "invalid_credentials", "Current password is incorrect")
     user.password_hash = hash_password(body.new_password)
@@ -190,5 +250,5 @@ def change_password(body: ChangePasswordIn, request: Request, session: AuthSessi
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(get_current_user)):
+def me(user: User = Depends(get_signed_in_user)):
     return user
