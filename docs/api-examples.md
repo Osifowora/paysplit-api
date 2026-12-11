@@ -11,12 +11,13 @@ export API=https://paysplit-api-eight.vercel.app   # or http://localhost:8000
 
 ```bash
 curl -s -X POST $API/v1/auth/signup -H 'Content-Type: application/json' \
-  -d '{"email":"ada@example.com","password":"Passw0rd123","full_name":"Ada Obi"}'
+  -d '{"email":"john@example.com","password":"Passw0rd123","full_name":"John Adamu"}'
+# (the name matches the Dojah sandbox BVN record, "John Doe Adamu")
 # -> {"access_token":"...","refresh_token":"...","expires_in":900,"session_id":"..."}
 
 export TOKEN=<access_token>
 curl -s -X POST $API/v1/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"ada@example.com","password":"Passw0rd123"}'
+  -d '{"email":"john@example.com","password":"Passw0rd123"}'
 
 # New access token (the refresh token rotates)
 curl -s -X POST $API/v1/auth/refresh -H 'Content-Type: application/json' -d '{"refresh_token":"<refresh_token>"}'
@@ -26,7 +27,7 @@ curl -s $API/v1/auth/sessions -H "Authorization: Bearer $TOKEN"
 curl -s -X POST $API/v1/auth/logout -H "Authorization: Bearer $TOKEN"
 
 # Password reset: a code is emailed
-curl -s -X POST $API/v1/auth/password/forgot -H 'Content-Type: application/json' -d '{"email":"ada@example.com"}'
+curl -s -X POST $API/v1/auth/password/forgot -H 'Content-Type: application/json' -d '{"email":"john@example.com"}'
 curl -s -X POST $API/v1/auth/password/reset -H 'Content-Type: application/json' \
   -d '{"token":"<code from email>","new_password":"NewPassw0rd1"}'
 ```
@@ -107,27 +108,46 @@ curl -s "$API/v1/payouts?status=failed" -H "Authorization: Bearer $TOKEN"
 curl -s $API/v1/payouts/<payout_id>/receipt -H "Authorization: Bearer $TOKEN"
 ```
 
-## 7. Balances, history, statements, reconciliation
+## 7. Dashboard, balances, history, statements, reconciliation
 
 ```bash
+# One call for the home screen: verification and limits, balances, account details, next split, recent activity
+curl -s $API/v1/dashboard -H "Authorization: Bearer $TOKEN"
+
+# Balances are derived from the ledger
 curl -s $API/v1/balances -H "Authorization: Bearer $TOKEN"
+
+# History: paginated and filterable (status, kind, account, text search, date range)
 curl -s "$API/v1/transactions?limit=20" -H "Authorization: Bearer $TOKEN"
+curl -s "$API/v1/transactions?status=failed&from=2026-12-01T00:00:00Z" -H "Authorization: Bearer $TOKEN"
+curl -s "$API/v1/transactions?account=collection&q=Tithe" -H "Authorization: Bearer $TOKEN"
+curl -s "$API/v1/payouts?status=retrying&destination_type=beneficiary" -H "Authorization: Bearer $TOKEN"
 curl -s "$API/v1/statements?account=collection&from=2026-12-01T00:00:00Z" -H "Authorization: Bearer $TOKEN"
 curl -s "$API/v1/statements?account=<wallet_id>&format=csv" -H "Authorization: Bearer $TOKEN" -o statement.csv
 curl -s $API/v1/collection-account/reconcile -H "Authorization: Bearer $TOKEN"
 ```
 
-## 8. Notifications and audit log
+## 8. Notifications, audit log and data export
 
 ```bash
 curl -s "$API/v1/notifications?unread_only=true" -H "Authorization: Bearer $TOKEN"
 curl -s -X POST $API/v1/notifications/read-all -H "Authorization: Bearer $TOKEN"
 curl -s $API/v1/me/audit-log -H "Authorization: Bearer $TOKEN"
+
+# Everything PaySplit holds about you, as one JSON file
+curl -s $API/v1/me/export -H "Authorization: Bearer $TOKEN" -o my-data.json
 ```
 
 ## Jobs (not for clients)
 
 ```bash
-# Scheduler tick: due splits, payout retries, transfer polling
+# Scheduler tick: due splits, payout retries, transfer polling, upcoming-split reminders, monthly summaries
 curl -s -X POST $API/v1/internal/cron -H "X-Cron-Secret: $CRON_SECRET"
+```
+
+## Health
+
+```bash
+curl -s $API/health         # the process is up
+curl -s $API/health/ready   # the database answers (503 if not)
 ```
