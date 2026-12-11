@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_db
@@ -38,10 +38,10 @@ from app.schemas import (
     StatementOut,
     TransactionOut,
 )
-from app.services.engine import run_cycle
 from app.providers.registry import payment_provider
-from app.services.notify import receipt_number
-from app.services.notify import audit
+from app.services.engine import run_cycle
+from app.services import ledger
+from app.services.notify import audit, receipt_number
 
 router = APIRouter(prefix="/v1")
 
@@ -80,21 +80,37 @@ def get_cycle(cycle_id: str, user: User = Depends(get_current_user), db: Session
 
 
 @router.get("/pay-ins", response_model=Page[PayInOut], tags=["Pay cycles"])
-def list_payins(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_payins(from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
+                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                 user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Income received into the collection account."""
+    """Income received into the collection account, newest first. Filter by date with from/to."""
     q = select(PayIn).where(PayIn.user_id == user.id)
+    if from_date:
+        q = q.where(PayIn.received_at >= from_date)
+    if to_date:
+        q = q.where(PayIn.received_at < to_date)
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     items = db.scalars(q.order_by(PayIn.received_at.desc()).limit(limit).offset(offset)).all()
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.get("/payouts", response_model=Page[PayoutOut], tags=["Pay cycles"])
-def list_payouts(status: str | None = Query(None), limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_payouts(status: str | None = Query(None, description="pending | retrying | success | failed | reversed | skipped"),
+                 destination_type: str | None = Query(None, pattern="^(beneficiary|wallet)$"),
+                 rule_id: str | None = None, cycle_id: str | None = None,
+                 from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
+                 limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Every payout (one per rule per cycle), newest first, with filters."""
     q = select(Payout).where(Payout.user_id == user.id)
-    if status:
-        q = q.where(Payout.status == status)
+    for column, value in ((Payout.status, status), (Payout.destination_type, destination_type),
+                          (Payout.rule_id, rule_id), (Payout.cycle_id, cycle_id)):
+        if value:
+            q = q.where(column == value)
+    if from_date:
+        q = q.where(Payout.created_at >= from_date)
+    if to_date:
+        q = q.where(Payout.created_at < to_date)
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     items = db.scalars(q.order_by(Payout.created_at.desc()).limit(limit).offset(offset)).all()
     return Page(items=items, total=total, limit=limit, offset=offset)
@@ -121,20 +137,31 @@ def _user_accounts(db: Session, user_id: str) -> list[LedgerAccount]:
 @router.get("/balances", response_model=BalancesOut, tags=["Transactions"])
 def balances(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Collection (unsplit), in transit (sent, awaiting the bank) and each savings wallet."""
-    accts = [a for a in _user_accounts(db, user.id) if not a.wallet_id or
+    return balances_for(db, user.id)
+
+
+def balances_for(db: Session, user_id: str) -> BalancesOut:
+    accts = [a for a in _user_accounts(db, user_id) if not a.wallet_id or
              db.get(Wallet, a.wallet_id).archived_at is None]
+    derived = ledger.balances(db, [a.id for a in accts])
     return BalancesOut(
-        total_kobo=sum(a.balance_kobo for a in accts),
-        accounts=[BalanceOut(account=a.code, name=a.name, wallet_id=a.wallet_id, balance_kobo=a.balance_kobo)
+        total_kobo=sum(derived.values()),
+        accounts=[BalanceOut(account=a.code, name=a.name, wallet_id=a.wallet_id, balance_kobo=derived[a.id])
                   for a in accts],
     )
 
 
-def _tx_out(entry: JournalEntry, mine: set[str]) -> TransactionOut:
+def _payout_statuses(db: Session, entries) -> dict[str, str]:
+    ids = {e.payout_id for e in entries if e.payout_id}
+    return dict(db.execute(select(Payout.id, Payout.status).where(Payout.id.in_(ids))).all()) if ids else {}
+
+
+def _tx_out(entry: JournalEntry, mine: set[str], statuses: dict[str, str]) -> TransactionOut:
     lines = [l for l in entry.lines if l.account_id in mine]
     net = sum(l.amount_kobo for l in lines if l.account.code in USER_FACING)
     return TransactionOut(
         id=entry.id, reference=entry.reference, kind=entry.kind, description=entry.description, amount_kobo=net,
+        status=statuses.get(entry.payout_id, "success") if entry.payout_id else "success",
         cycle_id=entry.cycle_id, payout_id=entry.payout_id, pay_in_id=entry.payin_id, created_at=entry.created_at,
         lines=[LineOut(account=l.account.code, account_name=l.account.name, amount_kobo=l.amount_kobo,
                        balance_after_kobo=l.balance_after_kobo) for l in lines],
@@ -143,14 +170,31 @@ def _tx_out(entry: JournalEntry, mine: set[str]) -> TransactionOut:
 
 @router.get("/transactions", response_model=Page[TransactionOut], tags=["Transactions"])
 def transactions(kind: str | None = Query(None, description="pay_in, payout_reserve, payout_settled, ..."),
+                 status: str | None = Query(None, description="pending | retrying | success | failed | reversed"),
+                 account: str | None = Query(None, description="'collection', 'in_transit' or a savings wallet id"),
+                 q_text: str | None = Query(None, alias="q", max_length=100, description="Search description or reference"),
                  from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Every ledger movement on your accounts, newest first."""
-    mine = {a.id for a in _user_accounts(db, user.id)}
+    """Every ledger movement on your accounts, newest first, filterable and paginated."""
+    accounts = _user_accounts(db, user.id)
+    mine = {a.id for a in accounts}
     q = select(JournalEntry).where(JournalEntry.user_id == user.id)
     if kind:
         q = q.where(JournalEntry.kind == kind)
+    if status:
+        q = q.outerjoin(Payout, Payout.id == JournalEntry.payout_id)
+        q = q.where(or_(Payout.status == "success", JournalEntry.payout_id.is_(None))) if status == "success" \
+            else q.where(Payout.status == status)
+    if account:
+        acct = next((a for a in accounts
+                     if (a.code == account and a.code != "savings") or (a.wallet_id and a.wallet_id == account)), None)
+        if acct is None:
+            raise not_found("Account")
+        q = q.where(JournalEntry.id.in_(select(LedgerLine.entry_id).where(LedgerLine.account_id == acct.id)))
+    if q_text:
+        like = f"%{q_text.strip()}%"
+        q = q.where(or_(JournalEntry.description.ilike(like), JournalEntry.reference.ilike(like)))
     if from_date:
         q = q.where(JournalEntry.created_at >= from_date)
     if to_date:
@@ -158,7 +202,8 @@ def transactions(kind: str | None = Query(None, description="pay_in, payout_rese
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     rows = db.scalars(q.options(selectinload(JournalEntry.lines).selectinload(LedgerLine.account))
                       .order_by(JournalEntry.created_at.desc()).limit(limit).offset(offset)).all()
-    return Page(items=[_tx_out(e, mine) for e in rows], total=total, limit=limit, offset=offset)
+    statuses = _payout_statuses(db, rows)
+    return Page(items=[_tx_out(e, mine, statuses) for e in rows], total=total, limit=limit, offset=offset)
 
 
 @router.get("/transactions/{entry_id}", response_model=TransactionOut, tags=["Transactions"])
@@ -166,7 +211,7 @@ def transaction(entry_id: str, user: User = Depends(get_current_user), db: Sessi
     e = db.get(JournalEntry, entry_id)
     if e is None or e.user_id != user.id:
         raise not_found("Transaction")
-    return _tx_out(e, {a.id for a in _user_accounts(db, user.id)})
+    return _tx_out(e, {a.id for a in _user_accounts(db, user.id)}, _payout_statuses(db, [e]))
 
 
 @router.get("/statements", response_model=StatementOut, tags=["Transactions"],
