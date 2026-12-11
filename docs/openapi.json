@@ -569,13 +569,65 @@
         }
       }
     },
+    "/v1/dashboard": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "Dashboard",
+        "description": "Everything the home screen needs in one call: verification status and limits, balances, the\ncollection account's bank details, the next scheduled split, the last cycle and recent activity.",
+        "operationId": "dashboard_v1_dashboard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/me/export": {
+      "get": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Export My Data",
+        "description": "Download everything PaySplit holds about you as one JSON file (data portability).\nID numbers are included only as their last 4 digits; passwords and tokens are never exported.",
+        "operationId": "export_my_data_v1_me_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/kyc/status": {
       "get": {
         "tags": [
           "KYC"
         ],
         "summary": "Kyc Status",
-        "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits.",
+        "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits. Statuses: pending | in_review | approved | rejected.",
         "operationId": "kyc_status_v1_kyc_status_get",
         "responses": {
           "200": {
@@ -632,7 +684,7 @@
           "KYC"
         ],
         "summary": "Verify Identity",
-        "description": "Verify a BVN or NIN with the KYC provider (Prembly or Dojah). On success the user reaches tier 1 and a collection account is opened.",
+        "description": "Verify a BVN or NIN with the regional KYC provider (Nigeria: Dojah, or Prembly). On success the user\nreaches tier 1 and a collection account is opened.",
         "operationId": "verify_identity_v1_kyc_identity_post",
         "requestBody": {
           "content": {
@@ -778,7 +830,7 @@
           "Collection account"
         ],
         "summary": "Sync Collection",
-        "description": "Check HePaid for income not yet recorded (fallback when webhooks are not configured).\nNew income triggers the automatic split if it is enabled.",
+        "description": "Check the provider for income not yet recorded (fallback when webhooks are not configured).\nNew income triggers the automatic split if it is enabled.",
         "operationId": "sync_collection_v1_collection_account_sync_post",
         "responses": {
           "200": {
@@ -809,7 +861,7 @@
           "Collection account"
         ],
         "summary": "Reconcile Collection",
-        "description": "Compare PaySplit's ledger with the balance HePaid holds for this account.",
+        "description": "Compare PaySplit's ledger with the balance the payment provider holds for this account.",
         "operationId": "reconcile_collection_v1_collection_account_reconcile_get",
         "responses": {
           "200": {
@@ -864,7 +916,7 @@
           "Wallets"
         ],
         "summary": "Create Wallet",
-        "description": "Create a savings wallet, held at HePaid. Needs KYC tier 1.",
+        "description": "Create a savings wallet, held at the payment provider. Needs KYC tier 1.",
         "operationId": "create_wallet_v1_wallets_post",
         "requestBody": {
           "content": {
@@ -1778,7 +1830,7 @@
           "Pay cycles"
         ],
         "summary": "List Payins",
-        "description": "Income received into the collection account.",
+        "description": "Income received into the collection account, newest first. Filter by date with from/to.",
         "operationId": "list_payins_v1_pay_ins_get",
         "security": [
           {
@@ -1786,6 +1838,40 @@
           }
         ],
         "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -1840,6 +1926,7 @@
           "Pay cycles"
         ],
         "summary": "List Payouts",
+        "description": "Every payout (one per rule per cycle), newest first, with filters.",
         "operationId": "list_payouts_v1_payouts_get",
         "security": [
           {
@@ -1860,7 +1947,92 @@
                   "type": "null"
                 }
               ],
+              "description": "pending | retrying | success | failed | reversed | skipped",
               "title": "Status"
+            },
+            "description": "pending | retrying | success | failed | reversed | skipped"
+          },
+          {
+            "name": "destination_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(beneficiary|wallet)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Destination Type"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
+            }
+          },
+          {
+            "name": "cycle_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cycle Id"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
             }
           },
           {
@@ -1991,7 +2163,7 @@
           "Transactions"
         ],
         "summary": "Transactions",
-        "description": "Every ledger movement on your accounts, newest first.",
+        "description": "Every ledger movement on your accounts, newest first, filterable and paginated.",
         "operationId": "transactions_v1_transactions_get",
         "security": [
           {
@@ -2016,6 +2188,61 @@
               "title": "Kind"
             },
             "description": "pay_in, payout_reserve, payout_settled, ..."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "pending | retrying | success | failed | reversed",
+              "title": "Status"
+            },
+            "description": "pending | retrying | success | failed | reversed"
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "'collection', 'in_transit' or a savings wallet id",
+              "title": "Account"
+            },
+            "description": "'collection', 'in_transit' or a savings wallet id"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search description or reference",
+              "title": "Q"
+            },
+            "description": "Search description or reference"
           },
           {
             "name": "from",
@@ -2387,29 +2614,22 @@
         ]
       }
     },
-    "/v1/webhooks/hepaid": {
+    "/v1/webhooks/{provider}": {
       "post": {
         "tags": [
           "Webhooks & jobs"
         ],
-        "summary": "Hepaid Webhook",
-        "description": "Receives HePaid events. Verifies the HMAC signature, ignores duplicates (same event id),\nand answers fast; splits run in the background.",
-        "operationId": "hepaid_webhook_v1_webhooks_hepaid_post",
+        "summary": "Provider Webhook",
+        "description": "Receives payment-provider events (`/v1/webhooks/hepaid`). The adapter verifies the signature\nand normalises the event; duplicates (same event id) are ignored, and splits run in the background.",
+        "operationId": "provider_webhook_v1_webhooks__provider__post",
         "parameters": [
           {
-            "name": "HePaid-Signature",
-            "in": "header",
-            "required": false,
+            "name": "provider",
+            "in": "path",
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Hepaid-Signature"
+              "type": "string",
+              "title": "Provider"
             }
           }
         ],
@@ -2506,7 +2726,28 @@
           "Health"
         ],
         "summary": "Health",
+        "description": "Liveness: the process is up.",
         "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Ready",
+        "description": "Readiness: the database answers. 503 if it doesn't.",
+        "operationId": "ready_health_ready_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2806,6 +3047,55 @@
         ],
         "title": "ChangePasswordIn"
       },
+      "CollectionDetails": {
+        "properties": {
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "account_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bank_name",
+          "account_number",
+          "account_name",
+          "status"
+        ],
+        "title": "CollectionDetails"
+      },
       "CycleDetailOut": {
         "properties": {
           "id": {
@@ -2938,6 +3228,106 @@
         ],
         "title": "CycleOut"
       },
+      "DashboardOut": {
+        "properties": {
+          "verification": {
+            "$ref": "#/components/schemas/DashboardVerification"
+          },
+          "balances": {
+            "$ref": "#/components/schemas/BalancesOut"
+          },
+          "collection_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_split": {
+            "$ref": "#/components/schemas/NextSplitOut"
+          },
+          "last_cycle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CycleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent_activity": {
+            "items": {
+              "$ref": "#/components/schemas/TransactionOut"
+            },
+            "type": "array",
+            "title": "Recent Activity"
+          },
+          "unread_notifications": {
+            "type": "integer",
+            "title": "Unread Notifications"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verification",
+          "balances",
+          "collection_account",
+          "next_split",
+          "last_cycle",
+          "recent_activity",
+          "unread_notifications"
+        ],
+        "title": "DashboardOut"
+      },
+      "DashboardVerification": {
+        "properties": {
+          "verification_status": {
+            "type": "string",
+            "title": "Verification Status"
+          },
+          "liveness_status": {
+            "type": "string",
+            "title": "Liveness Status"
+          },
+          "tier": {
+            "type": "integer",
+            "title": "Tier"
+          },
+          "daily_payout_limit_kobo": {
+            "type": "integer",
+            "title": "Daily Payout Limit Kobo"
+          },
+          "used_today_kobo": {
+            "type": "integer",
+            "title": "Used Today Kobo"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verification_status",
+          "liveness_status",
+          "tier",
+          "daily_payout_limit_kobo",
+          "used_today_kobo",
+          "next_step"
+        ],
+        "title": "DashboardVerification"
+      },
       "ForgotPasswordIn": {
         "properties": {
           "email": {
@@ -2979,6 +3369,13 @@
             "type": "string",
             "pattern": "^\\d{11}$",
             "title": "Id Number"
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "title": "Country",
+            "description": "ISO country code; picks the regional verification provider",
+            "default": "NG"
           }
         },
         "type": "object",
@@ -3000,7 +3397,8 @@
           },
           "status": {
             "type": "string",
-            "title": "Status"
+            "title": "Status",
+            "description": "approved | rejected | error (provider unavailable, not an outcome)"
           },
           "id_last4": {
             "anyOf": [
@@ -3056,6 +3454,26 @@
       },
       "KycStatusOut": {
         "properties": {
+          "verification_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "in_review",
+              "approved",
+              "rejected"
+            ],
+            "title": "Verification Status"
+          },
+          "liveness_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "in_review",
+              "approved",
+              "rejected"
+            ],
+            "title": "Liveness Status"
+          },
           "tier": {
             "type": "integer",
             "title": "Tier"
@@ -3119,6 +3537,8 @@
         },
         "type": "object",
         "required": [
+          "verification_status",
+          "liveness_status",
           "tier",
           "id_type",
           "id_last4",
@@ -3206,6 +3626,62 @@
           "message"
         ],
         "title": "Message"
+      },
+      "NextSplitOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "on_credit",
+              "pay_day",
+              "on_credit_and_pay_day",
+              "manual_only"
+            ],
+            "title": "Mode"
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date",
+            "description": "Next scheduled pay day (Lagos), if a pay day is set"
+          },
+          "unsplit_income_kobo": {
+            "type": "integer",
+            "title": "Unsplit Income Kobo",
+            "description": "Income waiting in the collection account"
+          },
+          "active_rules": {
+            "type": "integer",
+            "title": "Active Rules"
+          },
+          "expected_income_kobo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Income Kobo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "next_date",
+          "unsplit_income_kobo",
+          "active_rules",
+          "expected_income_kobo"
+        ],
+        "title": "NextSplitOut"
       },
       "NotificationOut": {
         "properties": {
@@ -4408,6 +4884,11 @@
             "title": "Amount Kobo",
             "description": "Net effect on this user's money (collection + savings)"
           },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "pending | retrying | success | failed | reversed (the payout's status for payout entries; income and adjustments are success)"
+          },
           "cycle_id": {
             "anyOf": [
               {
@@ -4461,6 +4942,7 @@
           "kind",
           "description",
           "amount_kobo",
+          "status",
           "cycle_id",
           "payout_id",
           "pay_in_id",

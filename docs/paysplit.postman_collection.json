@@ -74,10 +74,28 @@
                 "health"
               ]
             },
-            "description": "Health",
+            "description": "Liveness: the process is up.",
             "auth": {
               "type": "noauth"
             }
+          }
+        },
+        {
+          "name": "Ready",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Readiness: the database answers. 503 if it doesn't."
           }
         }
       ]
@@ -502,6 +520,25 @@
             },
             "description": "Security-relevant actions on your account."
           }
+        },
+        {
+          "name": "Export My Data",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/me/export",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "me",
+                "export"
+              ]
+            },
+            "description": "Download everything PaySplit holds about you as one JSON file (data portability).\nID numbers are included only as their last 4 digits; passwords and tokens are never exported."
+          }
         }
       ]
     },
@@ -524,7 +561,7 @@
                 "status"
               ]
             },
-            "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits."
+            "description": "Tier 0: unverified, no collection account or payouts. Tier 1: BVN/NIN verified, limited payouts.\nTier 2: BVN/NIN + selfie liveness, full limits. Statuses: pending | in_review | approved | rejected."
           }
         },
         {
@@ -567,7 +604,7 @@
                 "identity"
               ]
             },
-            "description": "Verify a BVN or NIN with the KYC provider (Prembly or Dojah). On success the user reaches tier 1 and a collection account is opened.",
+            "description": "Verify a BVN or NIN with the regional KYC provider (Nigeria: Dojah, or Prembly). On success the user\nreaches tier 1 and a collection account is opened.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"id_type\": \"bvn\",\n  \"id_number\": \"22222222222\"\n}"
@@ -669,7 +706,7 @@
                 "sync"
               ]
             },
-            "description": "Check HePaid for income not yet recorded (fallback when webhooks are not configured).\nNew income triggers the automatic split if it is enabled."
+            "description": "Check the provider for income not yet recorded (fallback when webhooks are not configured).\nNew income triggers the automatic split if it is enabled."
           }
         },
         {
@@ -688,7 +725,7 @@
                 "reconcile"
               ]
             },
-            "description": "Compare PaySplit's ledger with the balance HePaid holds for this account."
+            "description": "Compare PaySplit's ledger with the balance the payment provider holds for this account."
           }
         }
       ]
@@ -734,7 +771,7 @@
                 "wallets"
               ]
             },
-            "description": "Create a savings wallet, held at HePaid. Needs KYC tier 1.",
+            "description": "Create a savings wallet, held at the payment provider. Needs KYC tier 1.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Rainy day\",\n  \"target_kobo\": 100000000\n}"
@@ -1257,6 +1294,18 @@
               ],
               "query": [
                 {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
                   "key": "limit",
                   "value": "",
                   "disabled": true,
@@ -1270,7 +1319,7 @@
                 }
               ]
             },
-            "description": "Income received into the collection account."
+            "description": "Income received into the collection account, newest first. Filter by date with from/to."
           }
         },
         {
@@ -1292,6 +1341,36 @@
                   "key": "status",
                   "value": "",
                   "disabled": true,
+                  "description": "pending | retrying | success | failed | reversed | skipped"
+                },
+                {
+                  "key": "destination_type",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
+                  "key": "rule_id",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
+                  "key": "cycle_id",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true,
+                  "description": ""
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true,
                   "description": ""
                 },
                 {
@@ -1308,7 +1387,7 @@
                 }
               ]
             },
-            "description": "List Payouts"
+            "description": "Every payout (one per rule per cycle), newest first, with filters."
           }
         }
       ]
@@ -1376,6 +1455,24 @@
                   "description": "pay_in, payout_reserve, payout_settled, ..."
                 },
                 {
+                  "key": "status",
+                  "value": "",
+                  "disabled": true,
+                  "description": "pending | retrying | success | failed | reversed"
+                },
+                {
+                  "key": "account",
+                  "value": "",
+                  "disabled": true,
+                  "description": "'collection', 'in_transit' or a savings wallet id"
+                },
+                {
+                  "key": "q",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Search description or reference"
+                },
+                {
                   "key": "from",
                   "value": "",
                   "disabled": true,
@@ -1401,7 +1498,7 @@
                 }
               ]
             },
-            "description": "Every ledger movement on your accounts, newest first."
+            "description": "Every ledger movement on your accounts, newest first, filterable and paginated."
           }
         },
         {
@@ -1565,7 +1662,7 @@
       "name": "Webhooks & jobs",
       "item": [
         {
-          "name": "Hepaid Webhook",
+          "name": "Provider Webhook",
           "request": {
             "method": "POST",
             "header": [
@@ -1575,20 +1672,17 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/v1/webhooks/hepaid",
+              "raw": "{{baseUrl}}/v1/webhooks/{{provider}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "webhooks",
-                "hepaid"
+                "{{provider}}"
               ]
             },
-            "description": "Receives HePaid events. Verifies the HMAC signature, ignores duplicates (same event id),\nand answers fast; splits run in the background.",
-            "auth": {
-              "type": "noauth"
-            }
+            "description": "Receives payment-provider events (`/v1/webhooks/hepaid`). The adapter verifies the signature\nand normalises the event; duplicates (same event id) are ignored, and splits run in the background."
           }
         },
         {
@@ -1620,6 +1714,29 @@
             "auth": {
               "type": "noauth"
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "item": [
+        {
+          "name": "Dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/dashboard",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "dashboard"
+              ]
+            },
+            "description": "Everything the home screen needs in one call: verification status and limits, balances, the\ncollection account's bank details, the next scheduled split, the last cycle and recent activity."
           }
         }
       ]
