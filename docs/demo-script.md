@@ -8,19 +8,19 @@ collection imported.
 | Time | Show | Say |
 |---|---|---|
 | 0:00 | `/docs` on the live URL | "PaySplit's backend: a documented REST API on Vercel with Neon Postgres, HePaid for payments and Dojah for KYC, each behind a provider interface so the engine never depends on a vendor. All amounts are kobo." |
-| 0:20 | **Auth → Signup**, then **Me** | Tokens are saved automatically. Access tokens last 15 minutes and are tied to a session. |
-| 0:40 | **Collection account → POST** before KYC | Returns `kyc_required`: unverified users can't receive or disburse. |
-| 0:55 | **KYC → Identity** (BVN 22222222222), then **KYC → Status** | Tier 1, limits shown; the collection account was opened at HePaid with a real bank account number. |
-| 1:20 | **Beneficiaries → Create** ×2, **Wallets → Create** | Account numbers are validated; the savings wallet is its own HePaid wallet. |
-| 1:45 | **Split rules → Create** (10%, NGN 100k, NGN 50k, save NGN 200k), then **Preview** with 60,000,000 kobo | Matches the brief's example: NGN 190,000 remains. Rules over 100% are rejected. |
-| 2:15 | Terminal: `python -m scripts.send_test_salary <url> <email> <password> 600000` | This is the salary arriving: NGN 600,000 credited to the collection account in the HePaid sandbox. |
-| 2:35 | **Collection account → Sync** (or the webhook), then **Pay cycles → List / Get cycle** | The pay-in triggered the split automatically: transfers are `pending` at the bank, and the savings credit is `success`. A receipt email goes out per payout. |
-| 3:00 | **Pay cycles → Run now** twice with the same Idempotency-Key | Same cycle returned; then `nothing_to_split`. A cycle can't run twice, and each payout's reference is HePaid's idempotency key, so nobody is paid twice. |
-| 3:25 | **Dashboard**, then **Transactions** with `status=pending`, then **Statements** (CSV) | One call for the home screen: verification, balances, next split, recent activity. Double-entry ledger: reserve → settle or release; balances are summed from the ledger, never stored. |
-| 3:50 | **Collection account → Reconcile** | Our ledger matches the balance HePaid holds. |
-| 4:05 | **Notifications**, and the email inbox | Income received, split completed, receipts, KYC result; also retries, insufficient funds, upcoming split, monthly summary and new sign-in alerts. |
-| 4:20 | **Profile → Audit log** and **Export my data**; GitHub Actions test run | Sensitive actions are audited; the tests cover duplicate webhooks, retries, failures, tier limits and authorization. |
-| 4:40 | Close | "Secure, idempotent, auditable, and documented for the frontend and mobile teams." |
+| 0:15 | **Auth → Signup** (first/last name, password + confirm), then **Dashboard** | Dashboard is `403 email_unverified`. Enter the emailed code at **Auth → Verify email**: now it opens, with onboarding prompts. |
+| 0:40 | **Profile → Update** (country NG, phone), **Wallets → Create**, **Split rules → Create** | Set-up works before KYC: the wallet is pending, the rule is a draft. **Activate** answers `kyc_required`, and so does the salary account. |
+| 1:00 | **KYC → Identity** (BVN 22222222222), then **KYC → Status** | Status `approved`; the salary account opened at HePaid with a real account number, and the earlier wallet opened too. |
+| 1:20 | **Beneficiaries → Create**, rules for Tithe 10%, Mum, Brother, Save; a second rule for Mum | One rule per destination: `409 destination_has_rule` points to the existing rule. Rules are reviewed, then activated. |
+| 1:45 | **Split rules → Preview** with 60,000,000 kobo; **Profile → Pay schedule** (expected day 25) | The brief's example: NGN 190,000 remains. The expected date is only an estimate: it never starts a split. |
+| 2:05 | **Admin → Login**, **Overview**, **Users**, then **Admin → Pay-ins** for this user (NGN 600,000) | The admin is a separate account and token. The test salary goes through HePaid, is confirmed from HePaid's records, and the real split runs. |
+| 2:35 | The run's split, then **Pay cycles → Get cycle** as the user | Each rule: requested, available and allocated amounts, status or skip reason, remainder. Status is `pending` while transfers are at the bank, then `successful` or `partially_completed`. |
+| 3:00 | **Pay cycles → Preview** and **Run now** with the same Idempotency-Key twice | `nothing_to_split`: a salary is never split twice, and each payout's reference is HePaid's idempotency key. |
+| 3:20 | **Dashboard**, **Wallets → Get** (target progress), **Move to salary** | This month's salary vs allocations; the move back is an internal movement, not new income. |
+| 3:45 | **Transactions** filtered by type, **Receipt (PDF)**, **Statements (PDF)** | Double-entry ledger; balances are summed from it; statements reconcile. |
+| 4:05 | **Collection account → Reconcile**, **Notifications**, **Notification preferences**, email inbox | Ledger matches HePaid. Optional emails can be switched off; failed-transfer alerts can't. |
+| 4:25 | **Profile → Audit log**; GitHub Actions test run; `docs/prd-coverage.md` | Every FR from the PRD mapped to an endpoint, with tests for duplicates, retries, limits and access. |
+| 4:45 | Close | "Secure, idempotent, auditable, and documented for the frontend, mobile and admin teams." |
 
 Tip: if a transfer is still `pending`, call **Webhooks & jobs → Cron** (with the cron secret) to poll
 HePaid and show it settle.
