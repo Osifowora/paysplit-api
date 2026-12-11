@@ -52,11 +52,32 @@ def send_email(to: str, subject: str, text: str) -> None:
         _pool.submit(_send_now, to, subject, text)
 
 
+# Optional email topics a user can switch off, and the notices in each. Everything else (welcome, security,
+# verification results, failed and reversed transfers) is a mandatory service notice and always emailed.
+OPTIONAL_TOPICS = {
+    "salary_received": ("Salary received", ("payin.received",)),
+    "receipts": ("A receipt for each successful payment", ("payout.receipt",)),
+    "split_results": ("Split results, retries and insufficient funds",
+                      ("split.completed", "split.finished_with_issues", "split.insufficient_funds",
+                       "transfer.retrying")),
+    "reminders": ("The day before your expected salary", ("split.upcoming",)),
+    "monthly_summary": ("Monthly split summary", ("split.monthly_summary",)),
+}
+_TOPIC_OF = {kind: topic for topic, (_, kinds) in OPTIONAL_TOPICS.items() for kind in kinds}
+
+
+def email_wanted(user: User, kind: str) -> bool:
+    topic = _TOPIC_OF.get(kind)
+    return topic is None or ((user.notification_prefs or {}).get("email") or {}).get(topic, True)
+
+
 def notify(db: Session, user: User, kind: str, title: str, body: str, data: dict | None = None,
            email: bool = True) -> Notification:
+    """Record an in-app notification (always) and email it unless the user switched that optional topic off.
+    Preferences never change what happens to money."""
     n = Notification(user_id=user.id, kind=kind, title=title, body=body, data=data)
     db.add(n)
-    if email:
+    if email and email_wanted(user, kind):
         send_email(user.email, f"PaySplit: {title}", f"Hi {user.full_name},\n\n{body}\n\n- PaySplit")
     return n
 

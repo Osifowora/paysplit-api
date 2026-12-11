@@ -7,8 +7,9 @@ from app.deps import client_ip, get_current_user, get_signed_in_user
 from app.errors import AppError
 from app.regions import REGIONS, normalise_phone
 from app.models import AuditLog, SplitRule, User
-from app.schemas import AuditOut, Page, PayScheduleIn, ProfileUpdateIn, UserOut
-from app.services.notify import audit
+from app.schemas import (AuditOut, NotificationPrefsIn, NotificationPrefsOut, NotificationTopic, Page, PayScheduleIn,
+                         ProfileUpdateIn, UserOut)
+from app.services.notify import OPTIONAL_TOPICS, audit
 from app.services.split_engine import RuleInput, validate_rule_set
 
 router = APIRouter(prefix="/v1/me", tags=["Profile"])
@@ -71,6 +72,42 @@ def set_pay_schedule(body: PayScheduleIn, request: Request, user: User = Depends
     audit(db, "pay_schedule.updated", user_id=user.id, ip=client_ip(request), details=body.model_dump())
     db.commit()
     return user
+
+
+MANDATORY = ["Welcome and email verification", "Identity verification results", "Security alerts (new sign-ins, "
+             "password changes)", "Failed and reversed transfers"]
+
+
+def _prefs(user: User) -> NotificationPrefsOut:
+    email = (user.notification_prefs or {}).get("email") or {}
+    return NotificationPrefsOut(
+        optional=[NotificationTopic(key=k, description=d, email=email.get(k, True))
+                  for k, (d, _) in OPTIONAL_TOPICS.items()],
+        mandatory=MANDATORY,
+        channels={"email": "available", "in_app": "always on", "push": "not available yet", "sms": "not available yet"})
+
+
+@router.get("/notification-preferences", response_model=NotificationPrefsOut)
+def get_notification_prefs(user: User = Depends(get_current_user)):
+    """Optional email topics and their settings. In-app notifications are always recorded."""
+    return _prefs(user)
+
+
+@router.put("/notification-preferences", response_model=NotificationPrefsOut)
+def set_notification_prefs(body: NotificationPrefsIn, request: Request, user: User = Depends(get_current_user),
+                           db: Session = Depends(get_db)):
+    """Switch optional email topics on or off. Mandatory notices can't be switched off, and preferences never
+    change how money moves."""
+    unknown = set(body.email) - set(OPTIONAL_TOPICS)
+    if unknown:
+        raise AppError(422, "unknown_topic", f"Not optional: {', '.join(sorted(unknown))}",
+                       {"optional": list(OPTIONAL_TOPICS)})
+    current = dict((user.notification_prefs or {}).get("email") or {})
+    current.update(body.email)
+    user.notification_prefs = {**(user.notification_prefs or {}), "email": current}
+    audit(db, "notifications.preferences_updated", user_id=user.id, ip=client_ip(request), details=body.email)
+    db.commit()
+    return _prefs(user)
 
 
 @router.get("/audit-log", response_model=Page[AuditOut])
