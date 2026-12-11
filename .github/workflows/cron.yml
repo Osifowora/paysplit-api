@@ -5,7 +5,8 @@ name: PaySplit scheduler
 # polls transfer status, and sends salary reminders and monthly summaries.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    # Off the hour and half-hour: GitHub delays or drops scheduled runs at busy times.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 jobs:
