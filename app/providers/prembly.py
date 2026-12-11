@@ -1,15 +1,17 @@
-"""Prembly (formerly IdentityPass) KYC client: BVN/NIN lookup, face match and passive liveness.
+"""Prembly (formerly IdentityPass): an alternative Nigerian adapter for the VerificationProvider port.
 
-Results are returned in the same shape as the Dojah client, so the KYC flow doesn't care which
-provider is configured. Sandbox and live share one base URL; the key (test_sk_ / live_sk_) decides.
-Prembly answers HTTP 200 even when a record isn't found: success is response_code "00".
+Sandbox and live share one base URL; the key (test_sk_ / live_sk_) decides. Prembly answers HTTP 200
+even when a record isn't found, so success is response_code "00", not the HTTP status.
 """
 import httpx
 
-from app.services.dojah import DojahError as KycError
+from app.providers.base import IdentityRecord, LivenessResult, ProviderError
 
 
-class PremblyClient:
+class PremblyVerificationProvider:
+    name = "prembly"
+    country = "NG"
+
     def __init__(self, base_url: str, api_key: str, liveness_threshold: float = 90.0, timeout: float = 30.0,
                  transport=None):
         self._threshold = liveness_threshold
@@ -24,42 +26,37 @@ class PremblyClient:
         try:
             resp = self._http.post(path, json=body)
         except httpx.HTTPError as exc:
-            raise KycError(0, f"network error: {exc}") from exc
+            raise ProviderError(0, "network_error", str(exc), retryable=True) from exc
         try:
             payload = resp.json()
         except ValueError:
             payload = {}
         if not resp.is_success:
-            raise KycError(resp.status_code, str(payload.get("detail") or payload.get("message") or resp.text[:200]))
+            msg = str(payload.get("detail") or payload.get("message") or resp.text[:200])
+            raise ProviderError(resp.status_code, "provider_error", msg, retryable=resp.status_code >= 500)
         return payload
 
-    def _lookup(self, path: str, number: str) -> dict:
-        payload = self._post(path, {"number": number})
+    def lookup_identity(self, id_type: str, id_number: str) -> IdentityRecord:
+        path = "/api/v1/verification/api/bvn_basic/" if id_type == "bvn" else "/api/v1/verification/api/nin_basic/"
+        payload = self._post(path, {"number": id_number})
         if payload.get("response_code") != "00" or not payload.get("status"):
-            raise KycError(404, str(payload.get("message") or "record not found"))
+            raise ProviderError(404, "not_found", str(payload.get("message") or "record not found"))
         data = payload.get("data") or {}
-        return {"first_name": data.get("firstName") or data.get("firstname") or "",
-                "last_name": data.get("lastName") or data.get("surname") or data.get("lastname") or ""}
+        return IdentityRecord(
+            first_name=(data.get("firstName") or data.get("firstname") or "").strip(),
+            last_name=(data.get("lastName") or data.get("surname") or data.get("lastname") or "").strip(),
+            middle_name=(data.get("middleName") or "").strip(),
+        )
 
-    def lookup_bvn(self, bvn: str) -> dict:
-        return self._lookup("/api/v1/verification/api/bvn_basic/", bvn)
-
-    def lookup_nin(self, nin: str) -> dict:
-        return self._lookup("/api/v1/verification/api/nin_basic/", nin)
-
-    def verify_selfie(self, id_type: str, id_number: str, selfie_b64: str, threshold: int) -> dict:
-        path = "/api/v1/verification/api/bvn_w_face/" if id_type == "bvn" else "/api/v1/verification/api/nin_w_face/"
-        payload = self._post(path, {"number": id_number, "image": selfie_b64})
-        face = (payload.get("data") or {}).get("face_data") or {}
-        matched = (payload.get("response_code") == "00" and bool(face.get("status"))
-                   and str(face.get("message", "")).lower() == "face match")
-        return {"selfie_verification": {"match": matched, "confidence_value": face.get("confidence")}}
-
-    def liveness(self, image_b64: str) -> dict:
-        payload = self._post("/api/v1/verification/api/liveliness_check/", {"image": image_b64})
-        data = payload.get("data") or {}
+    def check_liveness(self, id_type: str, id_number: str, selfie_b64: str) -> LivenessResult:
+        live = self._post("/api/v1/verification/api/liveliness_check/", {"image": selfie_b64})
+        data = live.get("data") or {}
         pct = data.get("confidence_in_percentage")
         if pct is None and data.get("confidence") is not None:
             pct = float(data["confidence"]) * 100
-        passed = payload.get("response_code", "00") == "00" and pct is not None and float(pct) >= self._threshold
-        return {"liveness": {"liveness_check": passed, "liveness_probability": pct}}
+        live_ok = live.get("response_code", "00") == "00" and pct is not None and float(pct) >= self._threshold
+
+        path = "/api/v1/verification/api/bvn_w_face/" if id_type == "bvn" else "/api/v1/verification/api/nin_w_face/"
+        face = (self._post(path, {"number": id_number, "image": selfie_b64}).get("data") or {}).get("face_data") or {}
+        face_ok = bool(face.get("status")) and str(face.get("message", "")).lower() == "face match"
+        return LivenessResult("approved" if live_ok and face_ok else "rejected", pct, face.get("confidence"))

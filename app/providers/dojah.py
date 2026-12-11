@@ -1,9 +1,9 @@
-"""Dojah KYC client (sandbox): BVN/NIN lookup, selfie match and liveness."""
+"""Dojah (sandbox): the HTTP client, and the adapter that puts it behind the VerificationProvider port."""
 import logging
 
 import httpx
 
-from app.config import get_settings
+from app.providers.base import IdentityRecord, LivenessResult, ProviderError
 
 log = logging.getLogger("paysplit.dojah")
 
@@ -57,29 +57,35 @@ class DojahClient:
         return self._call("POST", "/api/v1/ml/liveness", json={"image": _strip_data_uri(image_b64)})
 
 
-_client: DojahClient | None = None
+class DojahVerificationProvider:
+    """Nigeria: BVN/NIN lookup, plus selfie liveness and a face match against the registry photo."""
 
+    name = "dojah"
+    country = "NG"
 
-def get_dojah() -> DojahClient:
-    global _client
-    if _client is None:
-        s = get_settings()
-        _client = DojahClient(s.dojah_base_url, s.dojah_app_id, s.dojah_secret_key)
-    return _client
+    def __init__(self, client: DojahClient, selfie_threshold: int = 80):
+        self._c = client
+        self._threshold = selfie_threshold
 
+    def _call(self, fn, *args):
+        try:
+            return fn(*args)
+        except DojahError as e:
+            code = "not_found" if e.status in (400, 404, 422) else "provider_error"
+            raise ProviderError(e.status, code, e.message, retryable=e.status == 0 or e.status >= 500) from e
 
-def set_dojah(client) -> None:
-    global _client
-    _client = client
+    def lookup_identity(self, id_type: str, id_number: str) -> IdentityRecord:
+        entity = self._call(self._c.lookup_bvn if id_type == "bvn" else self._c.lookup_nin, id_number)
+        first = (entity.get("first_name") or entity.get("firstname") or "").strip()
+        last = (entity.get("last_name") or entity.get("surname") or "").strip()
+        if not (first or last):
+            raise ProviderError(404, "not_found", "No identity record returned")
+        return IdentityRecord(first, last, (entity.get("middle_name") or "").strip())
 
-
-def names_from_entity(entity: dict) -> tuple[str, str]:
-    """BVN uses first_name/last_name; NIN selfie uses firstname/surname."""
-    first = entity.get("first_name") or entity.get("firstname") or ""
-    last = entity.get("last_name") or entity.get("surname") or ""
-    return first.strip(), last.strip()
-
-
-def names_match(full_name: str, first: str, last: str) -> bool:
-    tokens = {t.lower() for t in full_name.replace("-", " ").split()}
-    return bool(first and last) and first.lower() in tokens and last.lower() in tokens
+    def check_liveness(self, id_type: str, id_number: str, selfie_b64: str) -> LivenessResult:
+        live = (self._call(self._c.liveness, selfie_b64).get("liveness") or {})
+        match = (self._call(self._c.verify_selfie, id_type, id_number, selfie_b64, self._threshold)
+                 .get("selfie_verification") or {})
+        passed = bool(live.get("liveness_check")) and bool(match.get("match"))
+        return LivenessResult("approved" if passed else "rejected", live.get("liveness_probability"),
+                              match.get("confidence_value"))
