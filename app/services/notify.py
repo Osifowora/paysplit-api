@@ -69,3 +69,7 @@ def audit(db: Session, action: str, *, user_id: str | None = None, target_type: 
 
 def naira(kobo: int) -> str:
     return f"NGN {kobo / 100:,.2f}"
+
+
+def receipt_number(payout_id: str) -> str:
+    return f"PSR-{payout_id[:8].upper()}"

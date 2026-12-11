@@ -40,6 +40,7 @@ from app.schemas import (
 )
 from app.services.engine import run_cycle
 from app.providers.registry import payment_provider
+from app.services.notify import receipt_number
 from app.services.notify import audit
 
 router = APIRouter(prefix="/v1")
@@ -105,7 +106,7 @@ def payout_receipt(payout_id: str, user: User = Depends(get_current_user), db: S
     if p is None or p.user_id != user.id or p.status == "skipped":
         raise not_found("Receipt")
     return ReceiptOut(
-        receipt_number=f"PSR-{p.id[:8].upper()}", status=p.status, amount_kobo=p.amount_kobo, fee_kobo=p.fee_kobo,
+        receipt_number=receipt_number(p.id), status=p.status, amount_kobo=p.amount_kobo, fee_kobo=p.fee_kobo,
         destination=p.recipient, rule_name=p.rule_name, cycle_id=p.cycle_id, created_at=p.created_at,
         completed_at=p.completed_at, provider_reference=p.reference, failure_reason=p.failure_reason,
     )
