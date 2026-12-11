@@ -14,8 +14,6 @@ from app.providers.base import PaymentProvider, ProviderEvent
 from app.providers.registry import payment_provider
 from app.services.engine import (
     apply_transfer_result,
-    lagos_now,
-    period_key_for,
     record_payin,
     run_cycle,
     run_scheduled,
@@ -31,7 +29,7 @@ def _auto_split(user_id: str) -> None:
     try:
         user = db.get(User, user_id)
         if user and user.auto_split_on_credit:
-            run_cycle(db, payment_provider(), user, "credit", period_key_for(lagos_now()))
+            run_cycle(db, payment_provider(), user, "credit")
     except AppError as e:
         log.info("Auto split for %s not run: %s", user_id, e.code)
     except Exception:

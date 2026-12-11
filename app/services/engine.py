@@ -4,8 +4,10 @@ The engine knows providers only through app.providers.base (PaymentProvider and 
 records), never a vendor client. Payout statuses: pending | retrying | success | failed | reversed | skipped.
 
 Safety properties:
-- One automatic cycle per user per month: UNIQUE(user_id, period_key).
-- A pay-in is split at most once: it is claimed (cycle_id set) under a row lock.
+- Splits start only when income is confirmed (a recorded pay-in) or the user asks (Run Now). The
+  expected salary date is an estimate for display and reminders; it never starts a split.
+- A pay-in is split at most once: it is claimed (cycle_id set) under a row lock. An automatic cycle is
+  keyed by its first pay-in (`credit:<id>`) and a manual one by its Idempotency-Key, both UNIQUE per user.
 - Each payout has a deterministic reference `ps.<cycle>.<rule>` that is also the provider's
   idempotency key, so a retry can never create a second transfer.
 - Unknown outcomes (timeouts, 5xx) mark the payout `retrying`; it is sent again with the same
@@ -49,17 +51,35 @@ def payouts_used_today(db: Session, user_id: str) -> int:
         Payout.status.in_(ACTIVE_PAYOUT_STATES), Payout.created_at >= day_start)))
 
 
-def next_pay_date(pay_day: int, now: datetime) -> datetime:
-    """The next date (Lagos) the scheduled split is due: this month's pay day, or next month's."""
+def _on_day(month_start: datetime, day: int) -> datetime:
+    """`day` of that month, or the month's last day when it is shorter (31 -> 30 Apr, 28/29 Feb)."""
+    last = ((month_start + timedelta(days=32)).replace(day=1) - timedelta(days=1)).day
+    return month_start.replace(day=min(day, last))
+
+
+def expected_date_in_month(pay_day: int, now: datetime) -> datetime:
     today = now.astimezone(LAGOS_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-    if today.day <= pay_day:
-        return today.replace(day=pay_day)
-    first_next = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return first_next.replace(day=pay_day)
+    return _on_day(today.replace(day=1), pay_day)
 
 
-def period_key_for(dt: datetime) -> str:
-    return dt.astimezone(LAGOS_TZ).strftime("%Y-%m")
+def next_pay_date(pay_day: int, now: datetime) -> datetime:
+    """The next expected salary date (Lagos): this month's, or next month's once it has passed."""
+    today = now.astimezone(LAGOS_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    this_month = _on_day(today.replace(day=1), pay_day)
+    if today <= this_month:
+        return this_month
+    return _on_day((today.replace(day=1) + timedelta(days=32)).replace(day=1), pay_day)
+
+
+def salary_status(db: Session, user: User, now: datetime) -> str:
+    """received (income arrived this month) | awaited (expected date passed, nothing yet) | expected | not_set."""
+    month_start = now.astimezone(LAGOS_TZ).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if db.scalar(select(PayIn.id).where(PayIn.user_id == user.id,
+                                        PayIn.received_at >= month_start.astimezone(timezone.utc)).limit(1)):
+        return "received"
+    if not user.pay_day:
+        return "not_set"
+    return "awaited" if now.astimezone(LAGOS_TZ) >= expected_date_in_month(user.pay_day, now) else "expected"
 
 
 def tier_daily_limit(tier: int) -> int:
@@ -113,27 +133,79 @@ def sync_collection_credits(db: Session, payments: PaymentProvider, wallet: Wall
 # ---------------------------------------------------------------- cycles
 
 
-def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, period_key: str) -> PayCycle:
-    """Split all unsplit income for this user. Idempotent per (user, period_key)."""
+def unsplit_income(db: Session, user_id: str) -> int:
+    """Confirmed income not yet split: what Run Now would share out."""
+    return int(db.scalar(select(func.coalesce(func.sum(PayIn.amount_kobo), 0)).where(
+        PayIn.user_id == user_id, PayIn.cycle_id.is_(None))))
+
+
+def active_rules(db: Session, user_id: str) -> list[SplitRule]:
+    return list(db.scalars(select(SplitRule).where(
+        SplitRule.user_id == user_id, SplitRule.status == "active", SplitRule.deleted_at.is_(None))))
+
+
+def recipient_for(db: Session, rule: SplitRule) -> dict | None:
+    """Snapshot of where the rule pays, or None if the destination can't receive money now."""
+    if rule.destination_type == "beneficiary":
+        ben = db.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
+        if ben is None or ben.deleted_at is not None:
+            return None
+        return {"bank_code": ben.bank_code, "bank_name": ben.bank_name,
+                "account_number": ben.account_number, "account_name": ben.account_name}
+    w = db.get(Wallet, rule.wallet_id) if rule.wallet_id else None
+    if w is None or w.archived_at is not None or w.provider_status != "active":
+        return None
+    return {"wallet_name": w.name, "wallet_reference": w.provider_reference}
+
+
+def evaluate_split(db: Session, user: User, base: int, rules: list[SplitRule] | None = None):
+    """The plan for `base`, with every check the real run applies (destination, daily limit). Used by
+    run_cycle and by the Run Now preview, so the preview shows exactly what would happen."""
+    rules = active_rules(db, user.id) if rules is None else rules
+    by_id = {r.id: r for r in rules}
+    room = [tier_daily_limit(user.kyc_tier) - payouts_used_today(db, user.id)]
+
+    def check(rinput: RuleInput, amount: int) -> str | None:
+        rule = by_id[rinput.rule_id]
+        if recipient_for(db, rule) is None:
+            return "destination_unavailable"
+        if rule.destination_type == "beneficiary":
+            if amount > room[0]:
+                return "tier_limit"
+            room[0] -= amount
+        return None
+
+    plan = plan_split(base, [RuleInput(r.id, r.kind, r.priority, r.amount_kobo, r.basis_points, r.created_at)
+                             for r in rules], get_settings().min_transfer_kobo, check)
+    return by_id, plan
+
+
+def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str,
+              period_key: str | None = None) -> PayCycle:
+    """Split all confirmed, not-yet-split income for this user. Idempotent: a manual run per Idempotency-Key
+    (`period_key`), an automatic run per first pay-in (`period_key=None`)."""
     if user.kyc_tier < 1:
-        raise AppError(403, "kyc_required", "Disbursement is blocked until your identity is verified")
+        raise AppError(403, "kyc_required", "Splitting is blocked until your identity is verified")
     collection_wallet = get_collection_wallet(db, user.id)
     if collection_wallet is None:
         raise AppError(409, "no_collection_account", "Open a collection account first")
 
-    existing = db.scalar(select(PayCycle).where(PayCycle.user_id == user.id, PayCycle.period_key == period_key))
-    if existing is not None:
-        return existing
+    if period_key is not None:
+        existing = db.scalar(select(PayCycle).where(PayCycle.user_id == user.id, PayCycle.period_key == period_key))
+        if existing is not None:
+            return existing
 
     payins = list(
         db.scalars(
-            select(PayIn).where(PayIn.user_id == user.id, PayIn.cycle_id.is_(None)).with_for_update()
+            select(PayIn).where(PayIn.user_id == user.id, PayIn.cycle_id.is_(None))
+            .order_by(PayIn.received_at, PayIn.id).with_for_update()
         )
     )
     base = sum(p.amount_kobo for p in payins)
     if base <= 0:
         db.rollback()
         raise AppError(409, "nothing_to_split", "There is no new income to split")
+    period_key = period_key or f"credit:{payins[0].id}"
 
     cycle = PayCycle(user_id=user.id, period_key=period_key, trigger=trigger, base_kobo=base)
     try:
@@ -150,23 +222,7 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
     for p in payins:
         p.cycle_id = cycle.id
 
-    rules = list(
-        db.scalars(
-            select(SplitRule).where(
-                SplitRule.user_id == user.id, SplitRule.active.is_(True), SplitRule.deleted_at.is_(None)
-            )
-        )
-    )
-    by_id = {r.id: r for r in rules}
-    plan = plan_split(
-        base,
-        [RuleInput(r.id, r.kind, r.priority, r.amount_kobo, r.basis_points, r.created_at) for r in rules],
-        get_settings().min_transfer_kobo,
-    )
-
-    limit = tier_daily_limit(user.kyc_tier)
-    used_today = payouts_used_today(db, user.id)
-
+    by_id, plan = evaluate_split(db, user, base)
     collection = ledger.collection_account(db, user.id)
     transit = ledger.in_transit_account(db, user.id)
     allocated = 0
@@ -174,32 +230,11 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
     for alloc in plan.allocations:
         rule = by_id[alloc.rule_id]
         status = "pending" if alloc.status == "allocated" else "skipped"
-        reason = alloc.reason
-        recipient = None
-        if rule.destination_type == "beneficiary":
-            ben = db.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
-            if ben is None or ben.deleted_at is not None:
-                status, reason = "skipped", "destination_unavailable"
-            else:
-                recipient = {"bank_code": ben.bank_code, "bank_name": ben.bank_name,
-                             "account_number": ben.account_number, "account_name": ben.account_name}
-                if status == "pending":
-                    if used_today + alloc.amount_kobo > limit:
-                        status, reason = "skipped", "tier_limit"
-                    else:
-                        used_today += alloc.amount_kobo
-        else:
-            w = db.get(Wallet, rule.wallet_id) if rule.wallet_id else None
-            if w is None or w.archived_at is not None or w.provider_status != "active":
-                status, reason = "skipped", "destination_unavailable"
-            else:
-                recipient = {"wallet_name": w.name, "wallet_reference": w.provider_reference}
-
         payout = Payout(
             cycle_id=cycle.id, user_id=user.id, rule_id=rule.id, rule_name=rule.name,
             destination_type=rule.destination_type, beneficiary_id=rule.beneficiary_id, wallet_id=rule.wallet_id,
-            recipient=recipient, amount_kobo=alloc.requested_kobo, status=status, failure_reason=reason,
-            reference=f"ps.{cycle.id}.{rule.id}",
+            recipient=recipient_for(db, rule), amount_kobo=alloc.requested_kobo, available_kobo=alloc.available_kobo,
+            status=status, failure_reason=alloc.reason, reference=f"ps.{cycle.id}.{rule.id}",
         )
         db.add(payout)
         db.flush()
@@ -217,7 +252,8 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
     cycle.remainder_kobo = base - allocated
     short = [a for a in plan.allocations if a.reason == "insufficient_funds"]
     if short:
-        names = ", ".join(f"{by_id[a.rule_id].name} ({naira(a.requested_kobo)})" for a in short)
+        names = ", ".join(f"{by_id[a.rule_id].name} (needed {naira(a.requested_kobo)}, {naira(a.available_kobo)} "
+                          f"left)" for a in short)
         notify(db, user, "split.insufficient_funds", "Not enough income for every rule",
                f"This split had {naira(base)} to share. These rules were skipped because the money ran out: "
                f"{names}. Rules are paid in priority order; adjust them or the amounts if this keeps happening.",
@@ -230,27 +266,31 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
     return cycle
 
 
+def cycle_status(states: list[str]) -> str:
+    """PRD statuses: pending while anything awaits the bank; successful when every rule succeeded;
+    partially_completed when some succeeded and others were skipped or failed; failed when none did."""
+    if any(s in IN_FLIGHT for s in states):
+        return "pending"
+    succeeded = sum(1 for s in states if s == "success")
+    if succeeded == len(states):
+        return "successful"  # includes a cycle with no active rules: everything stays in the account
+    return "partially_completed" if succeeded else "failed"
+
+
 def refresh_cycle(db: Session, cycle: PayCycle) -> None:
     db.refresh(cycle)
-    states = [p.status for p in cycle.payouts if p.status != "skipped"]
-    if any(s in IN_FLIGHT for s in states):
-        new = "processing"
-    elif not states or all(s == "success" for s in states):
-        new = "completed"
-    elif all(s in ("failed", "reversed") for s in states):
-        new = "failed"
-    else:
-        new = "partially_failed"
-    first_finish = new != "processing" and cycle.completed_at is None
+    new = cycle_status([p.status for p in cycle.payouts])
+    first_finish = new != "pending" and cycle.completed_at is None
     cycle.status = new
     if first_finish:
         cycle.completed_at = utcnow()
         user = db.get(User, cycle.user_id)
         sent = sum(p.amount_kobo for p in cycle.payouts if p.status == "success")
-        notify(db, user, "split.completed" if new == "completed" else "split.finished_with_issues",
-               "Your split is done" if new == "completed" else "Your split finished with issues",
+        notify(db, user, "split.completed" if new == "successful" else "split.finished_with_issues",
+               "Your split is done" if new == "successful" else "Your split finished with issues",
                f"PaySplit split {naira(cycle.base_kobo)}: {naira(sent)} delivered, "
-               f"{naira(cycle.remainder_kobo)} left in your collection account. Status: {new}.",
+               f"{naira(cycle.base_kobo - sent)} left in your collection account. "
+               f"Status: {new.replace('_', ' ')}.",
                {"cycle_id": cycle.id})
     db.commit()
 
@@ -402,7 +442,7 @@ def _reverse(db: Session, payout: Payout, reason: str) -> None:
 
 
 def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None = None) -> dict:
-    """Called by the cron endpoint: due pay-day cycles, retries and status polling."""
+    """Called by the cron endpoint: unsplit income, retries, status polling and scheduled notices."""
     now = now or lagos_now()
     report = {"credits_found": 0, "cycles_started": 0, "cycles_skipped": 0, "payouts_retried": 0,
               "payouts_polled": 0, "notices_sent": 0, "errors": []}
@@ -417,22 +457,17 @@ def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None =
                 continue
             report["credits_found"] += len(found)
 
-    # Users with income not yet split. Auto-split users are included too, so a split that was cut
-    # short (e.g. a serverless function frozen after answering a webhook) is picked up here. Pay days
-    # that passed while the job wasn't running are caught up: the check is "pay day <= today".
+    # Confirmed income not yet split, for users with automatic splitting on. This catches a split that was
+    # cut short (e.g. a serverless function frozen after answering a webhook). The expected salary date
+    # plays no part: only income that has actually arrived is split.
     started = utcnow()
     users = db.scalars(
-        select(User).join(PayIn, PayIn.user_id == User.id).where(PayIn.cycle_id.is_(None)).distinct()
+        select(User).join(PayIn, PayIn.user_id == User.id)
+        .where(PayIn.cycle_id.is_(None), User.auto_split_on_credit.is_(True), User.kyc_tier >= 1).distinct()
     ).all()
     for user in users:
-        if user.auto_split_on_credit:
-            trigger = "credit"
-        elif user.pay_day and user.pay_day <= now.day:
-            trigger = "schedule"
-        else:
-            continue
         try:
-            cycle = run_cycle(db, payments, user, trigger, period_key_for(now))
+            cycle = run_cycle(db, payments, user, "credit")
             if _aware(cycle.created_at) >= started:
                 report["cycles_started"] += 1
         except AppError as e:
@@ -478,7 +513,7 @@ def _already_sent(db: Session, user_id: str, kind: str, key: str, value: str) ->
 
 
 def send_scheduled_notices(db: Session, now: datetime) -> int:
-    """Upcoming-split reminders (the day before pay day) and last month's summary (from the 1st).
+    """Reminders the day before the expected salary date, and last month's summary (from the 1st).
     The job runs often, so each notice is sent at most once per day / month."""
     now = now.astimezone(LAGOS_TZ)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -487,14 +522,15 @@ def send_scheduled_notices(db: Session, now: datetime) -> int:
 
     tomorrow = today + timedelta(days=1)
     pay_date = f"{tomorrow:%Y-%m-%d}"
-    for user in db.scalars(select(User).where(User.pay_day == tomorrow.day, User.kyc_tier >= 1)).all():
-        if _already_sent(db, user.id, "split.upcoming", "pay_date", pay_date):
+    for user in db.scalars(select(User).where(User.pay_day.is_not(None), User.kyc_tier >= 1)).all():
+        if next_pay_date(user.pay_day, today) != tomorrow or _already_sent(db, user.id, "split.upcoming",
+                                                                           "pay_date", pay_date):
             continue
-        rules = db.scalar(select(func.count(SplitRule.id)).where(
-            SplitRule.user_id == user.id, SplitRule.active.is_(True), SplitRule.deleted_at.is_(None)))
-        notify(db, user, "split.upcoming", "Your split runs tomorrow",
-               f"Tomorrow is your pay day. PaySplit will split the income in your collection account across "
-               f"{rules} active rule(s). Review them now if anything has changed.", {"pay_date": pay_date})
+        rules = len(active_rules(db, user.id))
+        notify(db, user, "split.upcoming", "Salary expected tomorrow",
+               f"Your salary is expected tomorrow. When it arrives in your PaySplit account, it will be split "
+               f"across {rules} active rule(s). Review them now if anything has changed. (This is an estimate: "
+               f"nothing is split until the money is actually received.)", {"pay_date": pay_date})
         sent += 1
 
     prev_start = (month_start - timedelta(days=1)).replace(day=1)
