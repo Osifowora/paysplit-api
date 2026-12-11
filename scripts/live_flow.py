@@ -23,10 +23,19 @@ def main(base: str, email: str, password: str) -> None:
         return r
 
     r = call("signup", "POST", "/v1/auth/signup", expect=(201, 409),
-             json={"email": email, "password": password, "full_name": "John Adamu"})
+             json={"email": email, "password": password, "confirm_password": password,
+                   "first_name": "John", "last_name": "Adamu"})
     if r.status_code == 409:
         r = call("login", "POST", "/v1/auth/login", json={"email": email, "password": password})
     h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    me = call("me", "GET", "/v1/me", headers=h).json()
+    if not me["email_verified"]:
+        code = input(f"     Enter the 6-digit code emailed to {email}: ").strip()
+        call("verify email", "POST", "/v1/auth/email/verify", headers=h, json={"code": code})
+    if not me.get("country") or not me.get("phone"):
+        call("profile: country and phone", "PATCH", "/v1/me", headers=h,
+             json={"country": "NG", "phone": "08031234567"})
 
     status = call("kyc status", "GET", "/v1/kyc/status", headers=h).json()
     if status["tier"] == 0:

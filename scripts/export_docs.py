@@ -11,11 +11,12 @@ from app.main import app
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 
 PUBLIC = {"/v1/auth/signup", "/v1/auth/login", "/v1/auth/refresh", "/v1/auth/password/forgot",
-          "/v1/auth/password/reset", "/v1/webhooks/hepaid", "/v1/internal/cron", "/health"}
+          "/v1/auth/password/reset", "/v1/webhooks/hepaid", "/v1/internal/cron", "/health", "/health/ready",
+          "/v1/countries"}
 
 BODIES = {
-    ("POST", "/v1/auth/signup"): {"email": "{{email}}", "password": "{{password}}", "full_name": "Ada Obi",
-                                  "phone": "08012345678"},
+    ("POST", "/v1/auth/signup"): {"email": "{{email}}", "password": "{{password}}", "confirm_password": "{{password}}",
+                                  "first_name": "John", "last_name": "Adamu"},
     ("POST", "/v1/auth/login"): {"email": "{{email}}", "password": "{{password}}"},
     ("POST", "/v1/auth/refresh"): {"refresh_token": "{{refreshToken}}"},
     ("POST", "/v1/auth/password/forgot"): {"email": "{{email}}"},
