@@ -1,6 +1,6 @@
 from app.db import SessionLocal
 from app.services import ledger
-from app.services.hepaid import HePaidError
+from app.providers.hepaid import HePaidError
 from tests.conftest import send_webhook, signup
 
 NGN = 100
@@ -66,7 +66,7 @@ def assert_books_balance():
 def test_full_flow_split_transfer_outcomes_and_reconciliation(client, hepaid, emails):
     h = verified_user(client)
     col = client.get("/v1/collection-account", headers=h).json()
-    assert col["provider_status"] == "Active" and col["account_number"]
+    assert col["provider_status"] == "active" and col["account_number"]
     savings = setup_rules(client, h)
 
     preview = client.get("/v1/rules/preview", params={"amount_kobo": 600_000 * NGN}, headers=h).json()
@@ -80,8 +80,8 @@ def test_full_flow_split_transfer_outcomes_and_reconciliation(client, hepaid, em
     assert cycle["trigger"] == "credit" and cycle["base_kobo"] == 600_000 * NGN
     assert cycle["remainder_kobo"] == 190_000 * NGN
     by_name = {p["rule_name"]: p for p in cycle["payouts"]}
-    assert by_name["Save"]["status"] == "succeeded"
-    assert {by_name[n]["status"] for n in ("Tithe", "Mum", "Bro")} == {"processing"}
+    assert by_name["Save"]["status"] == "success"
+    assert {by_name[n]["status"] for n in ("Tithe", "Mum", "Bro")} == {"pending"}
     assert hepaid.transfer_calls == 3
 
     # Provider callbacks: two succeed, one fails
@@ -107,7 +107,7 @@ def test_full_flow_split_transfer_outcomes_and_reconciliation(client, hepaid, em
 
     # Receipts, statements, history, notifications
     receipt = client.get(f"/v1/payouts/{by_name['Mum']['id']}/receipt", headers=h).json()
-    assert receipt["status"] == "succeeded" and receipt["amount_kobo"] == 100_000 * NGN
+    assert receipt["status"] == "success" and receipt["amount_kobo"] == 100_000 * NGN
     st = client.get("/v1/statements", headers=h).json()
     assert st["closing_balance_kobo"] == bal["collection"]
     assert client.get("/v1/statements", params={"format": "csv"}, headers=h).text.startswith("date,")
@@ -145,12 +145,12 @@ def test_webhooks_are_idempotent_and_never_double_split(client, hepaid):
     assert_books_balance()
 
 
-def test_retryable_error_keeps_payout_pending_then_cron_retries_same_reference(client, hepaid):
+def test_retryable_error_marks_payout_retrying_then_cron_resends_same_reference(client, hepaid):
     h = verified_user(client)
     setup_rules(client, h)
     hepaid.next_transfer_error = HePaidError(503, "gateway_unavailable", "down")
     credit(client, h, 600_000 * NGN, "va-1")
-    payouts = client.get("/v1/payouts", params={"status": "pending"}, headers=h).json()["items"]
+    payouts = client.get("/v1/payouts", params={"status": "retrying"}, headers=h).json()["items"]
     assert len(payouts) == 1
     # cron retries it (age check bypassed by back-dating)
     with SessionLocal() as db:
@@ -161,7 +161,7 @@ def test_retryable_error_keeps_payout_pending_then_cron_retries_same_reference(c
         db.commit()
     r = client.post("/v1/internal/cron", headers={"X-Cron-Secret": "cron-test"})
     assert r.status_code == 200 and r.json()["payouts_retried"] == 1
-    assert client.get("/v1/payouts", params={"status": "pending"}, headers=h).json()["total"] == 0
+    assert client.get("/v1/payouts", params={"status": "retrying"}, headers=h).json()["total"] == 0
     assert len(hepaid.transfers) == 3  # one transfer per beneficiary, never two
     assert_books_balance()
 

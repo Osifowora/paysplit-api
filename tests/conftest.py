@@ -22,10 +22,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.db import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.security import rate_limiter  # noqa: E402
-from app.services import kyc as kyc_mod  # noqa: E402
-from app.services import hepaid as hepaid_mod  # noqa: E402
+from app.providers import hepaid as hepaid_mod  # noqa: E402
+from app.providers import registry  # noqa: E402
+from app.providers.base import IdentityRecord, LivenessResult  # noqa: E402
 from app.services import notify as notify_mod  # noqa: E402
-from app.services.hepaid import HePaidError, sign_webhook  # noqa: E402
+from app.providers.hepaid import HePaidError, sign_webhook  # noqa: E402
 
 
 class FakeHePaid:
@@ -80,18 +81,15 @@ class FakeHePaid:
                 "bankName": "GTBank"}
 
 
-class FakeDojah:
-    def lookup_bvn(self, bvn):
-        return {"first_name": "Ada", "last_name": "Obi"}
+class FakeVerification:
+    """Stands in at the VerificationProvider port (adapters have their own tests)."""
+    name, country = "fake", "NG"
 
-    def lookup_nin(self, nin):
-        return {"first_name": "Ada", "last_name": "Obi"}
+    def lookup_identity(self, id_type, id_number):
+        return IdentityRecord("Ada", "Obi")
 
-    def liveness(self, image):
-        return {"liveness": {"liveness_check": True, "liveness_probability": 97}}
-
-    def verify_selfie(self, id_type, id_number, selfie, threshold):
-        return {"selfie_verification": {"match": True, "confidence_value": 95}}
+    def check_liveness(self, id_type, id_number, selfie_b64):
+        return LivenessResult("approved", 97, 95)
 
 
 @pytest.fixture(scope="session")
@@ -130,7 +128,7 @@ def emails():
 
 @pytest.fixture
 def client(hepaid, emails):
-    kyc_mod.set_kyc(FakeDojah())
+    registry.set_verification_provider(FakeVerification())
     with TestClient(app) as c:
         yield c
 
