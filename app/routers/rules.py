@@ -78,6 +78,7 @@ def _out(db: Session, user: User, r: SplitRule, detail: bool = False):
     dest = _destination(db, r)
     reason = blocked_reason(db, user, r)
     extra = {"destination_name": (dest.label if isinstance(dest, Beneficiary) else dest.name) if dest else None,
+             "destination_category": dest.category if dest else None,
              "can_execute": reason is None, "blocked_reason": reason}
     if not detail:
         return RuleOut.model_validate(r).model_copy(update=extra)

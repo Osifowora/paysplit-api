@@ -115,13 +115,15 @@ def list_payins(from_date: datetime | None = Query(None, alias="from"), to_date:
 def list_payouts(status: str | None = Query(None, description="pending | retrying | success | failed | reversed | skipped"),
                  destination_type: str | None = Query(None, pattern="^(beneficiary|wallet)$"),
                  rule_id: str | None = None, cycle_id: str | None = None,
+                 beneficiary_id: str | None = None, wallet_id: str | None = None,
                  from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
                  limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Every payout (one per rule per cycle), newest first, with filters."""
     q = select(Payout).where(Payout.user_id == user.id)
     for column, value in ((Payout.status, status), (Payout.destination_type, destination_type),
-                          (Payout.rule_id, rule_id), (Payout.cycle_id, cycle_id)):
+                          (Payout.rule_id, rule_id), (Payout.cycle_id, cycle_id),
+                          (Payout.beneficiary_id, beneficiary_id), (Payout.wallet_id, wallet_id)):
         if value:
             q = q.where(column == value)
     if from_date:
@@ -188,7 +190,8 @@ def _tx_out(entry: JournalEntry, mine: set[str], statuses: dict[str, str]) -> Tr
 @router.get("/transactions", response_model=Page[TransactionOut], tags=["Transactions"])
 def transactions(kind: str | None = Query(None, description="pay_in, payout_reserve, payout_settled, ..."),
                  status: str | None = Query(None, description="pending | retrying | success | failed | reversed"),
-                 account: str | None = Query(None, description="'collection', 'in_transit' or a savings wallet id"),
+                 account: str | None = Query(None, description="'collection', 'in_transit' or a wallet id"),
+                 beneficiary_id: str | None = Query(None, description="Transfers to this beneficiary"),
                  q_text: str | None = Query(None, alias="q", max_length=100, description="Search description or reference"),
                  from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
@@ -209,6 +212,9 @@ def transactions(kind: str | None = Query(None, description="pay_in, payout_rese
         if acct is None:
             raise not_found("Account")
         q = q.where(JournalEntry.id.in_(select(LedgerLine.entry_id).where(LedgerLine.account_id == acct.id)))
+    if beneficiary_id:
+        q = q.where(JournalEntry.payout_id.in_(select(Payout.id).where(Payout.user_id == user.id,
+                                                                       Payout.beneficiary_id == beneficiary_id)))
     if q_text:
         like = f"%{q_text.strip()}%"
         q = q.where(or_(JournalEntry.description.ilike(like), JournalEntry.reference.ilike(like)))

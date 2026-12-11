@@ -150,8 +150,8 @@ def recipient_for(db: Session, rule: SplitRule) -> dict | None:
         ben = db.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
         if ben is None or ben.deleted_at is not None:
             return None
-        return {"bank_code": ben.bank_code, "bank_name": ben.bank_name,
-                "account_number": ben.account_number, "account_name": ben.account_name}
+        return {"bank_code": ben.bank_code, "bank_name": ben.bank_name, "account_number": ben.account_number,
+                "account_name": ben.account_name, "narration": ben.narration}
     w = db.get(Wallet, rule.wallet_id) if rule.wallet_id else None
     if w is None or w.archived_at is not None or w.provider_status != "active":
         return None
@@ -305,7 +305,7 @@ def dispatch_payout(db: Session, payments: PaymentProvider, payout: Payout) -> N
     collection_wallet = get_collection_wallet(db, payout.user_id)
     payout.attempts += 1
     db.commit()
-    narration = f"PaySplit {payout.rule_name}"
+    narration = (payout.recipient or {}).get("narration") or f"PaySplit {payout.rule_name}"
     try:
         if payout.destination_type == "beneficiary":
             r = payout.recipient or {}
