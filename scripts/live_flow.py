@@ -53,12 +53,12 @@ def main(base: str, email: str, password: str) -> None:
                                     ("Mum", "044", "0690000031", "Mary Adamu"),
                                     ("Brother", "057", "2211223344", "Musa Adamu")):
         bens[label] = existing.get(label) or call(f"add beneficiary {label}", "POST", "/v1/beneficiaries", headers=h,
-                                                  json={"label": label, "bank_code": bank, "account_number": acct,
+                                                  json={"label": label, "category": "family" if label != "Church" else "other", "bank_code": bank, "account_number": acct,
                                                         "account_name": name}).json()
 
     wallets = {w["name"]: w for w in call("list wallets", "GET", "/v1/wallets", headers=h).json()}
     savings = wallets.get("Savings") or call("create savings wallet (HePaid)", "POST", "/v1/wallets", headers=h,
-                                             json={"name": "Savings", "target_kobo": 2_000_000 * NGN}).json()
+                                             json={"name": "Savings", "category": "savings", "target_kobo": 2_000_000 * NGN}).json()
     print(f"     savings wallet {savings.get('provider_status')}")
 
     if not call("list rules", "GET", "/v1/rules", headers=h).json():
