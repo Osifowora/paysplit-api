@@ -11,7 +11,7 @@ from tests.test_api import NGN, credit, setup_rules, verified_user
 
 
 def _ben(client, h, n="0123456789"):
-    r = client.post("/v1/beneficiaries", json={"label": "Mum", "bank_code": "058", "account_number": n}, headers=h)
+    r = client.post("/v1/beneficiaries", json={"category": "family", "label": "Mum", "bank_code": "058", "account_number": n}, headers=h)
     assert r.status_code == 201, r.text
     return r.json()
 

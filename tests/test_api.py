@@ -19,13 +19,13 @@ def verified_user(client, email="ada@example.com", liveness=True):
 
 
 def setup_rules(client, h):
-    mother = client.post("/v1/beneficiaries", json={"label": "Mum", "bank_code": "058",
+    mother = client.post("/v1/beneficiaries", json={"category": "family", "label": "Mum", "bank_code": "058",
                                                     "account_number": "0123456789"}, headers=h).json()
-    brother = client.post("/v1/beneficiaries", json={"label": "Bro", "bank_code": "044",
+    brother = client.post("/v1/beneficiaries", json={"category": "family", "label": "Bro", "bank_code": "044",
                                                      "account_number": "9876543210"}, headers=h).json()
-    church = client.post("/v1/beneficiaries", json={"label": "Church", "bank_code": "044",
+    church = client.post("/v1/beneficiaries", json={"category": "family", "label": "Church", "bank_code": "044",
                                                     "account_number": "1111111111"}, headers=h).json()
-    savings = client.post("/v1/wallets", json={"name": "Rainy day"}, headers=h)
+    savings = client.post("/v1/wallets", json={"category": "savings", "name": "Rainy day"}, headers=h)
     assert savings.status_code == 201, savings.text
     savings = savings.json()
     rules = [
@@ -194,7 +194,7 @@ def test_unverified_user_cannot_disburse_and_tier1_has_limits(client, hepaid):
     h = signup(client)
     assert client.post("/v1/collection-account", headers=h).json()["error"]["code"] == "kyc_required"
     assert client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0001"}).status_code == 403
-    w = client.post("/v1/wallets", json={"name": "x"}, headers=h)  # configuration is allowed before KYC...
+    w = client.post("/v1/wallets", json={"category": "savings", "name": "x"}, headers=h)  # configuration is allowed before KYC...
     assert w.status_code == 201 and w.json()["provider_status"] == "pending"
     assert client.post(f"/v1/wallets/{w.json()['id']}/retry-provisioning", headers=h).status_code == 403
     client.post("/v1/kyc/identity", json={"id_type": "bvn", "id_number": "22222222222"}, headers=h)
@@ -213,7 +213,7 @@ def test_unverified_user_cannot_disburse_and_tier1_has_limits(client, hepaid):
 def test_authorization_and_sessions(client):
     a = verified_user(client, "a@example.com")
     b = signup(client, "b@example.com")
-    ben = client.post("/v1/beneficiaries", json={"label": "Mum", "bank_code": "058", "account_number": "0123456789"},
+    ben = client.post("/v1/beneficiaries", json={"category": "family", "label": "Mum", "bank_code": "058", "account_number": "0123456789"},
                       headers=a).json()
     assert client.get(f"/v1/beneficiaries/{ben['id']}", headers=b).status_code == 404
     assert client.delete(f"/v1/beneficiaries/{ben['id']}", headers=b).status_code == 404
@@ -276,7 +276,7 @@ def test_bad_webhook_signature_rejected(client):
 
 def test_rules_cannot_exceed_income(client):
     h = verified_user(client)
-    ben = client.post("/v1/beneficiaries", json={"label": "Mum", "bank_code": "058", "account_number": "0123456789"},
+    ben = client.post("/v1/beneficiaries", json={"category": "family", "label": "Mum", "bank_code": "058", "account_number": "0123456789"},
                       headers=h).json()
     client.put("/v1/me/pay-schedule", json={"expected_income_kobo": 100_000, "auto_split_on_credit": True}, headers=h)
     r = client.post("/v1/rules", json={"name": "Too much", "kind": "fixed", "amount_kobo": 200_000, "priority": 1,

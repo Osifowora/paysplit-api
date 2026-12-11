@@ -57,3 +57,20 @@ def test_data_export_has_everything_and_nothing_secret(client, hepaid):
 
 def test_balances_have_no_stored_column_and_are_derived_from_lines():
     assert not hasattr(LedgerAccount, "balance_kobo")
+
+
+def test_dashboard_month_summary_separates_income_from_allocations(client, hepaid):
+    h = verified_user(client)
+    savings = setup_rules(client, h)
+    credit(client, h, 600_000 * NGN, "va-1")
+    d = client.get("/v1/dashboard", headers=h).json()
+    m = d["this_month"]
+    assert m["salary_received_kobo"] == 600_000 * NGN
+    assert m["to_wallets_kobo"] == 200_000 * NGN and m["to_beneficiaries_kobo"] == 0  # transfers still pending
+    assert m["pending_kobo"] == 210_000 * NGN and m["allocated_kobo"] == 200_000 * NGN
+    assert d["total_wallet_balance_kobo"] == 200_000 * NGN and d["wallets"][0]["id"] == savings["id"]
+    client.post(f"/v1/wallets/{savings['id']}/move-to-salary", json={"amount_kobo": 10_000 * NGN},
+                headers={**h, "Idempotency-Key": "move-dash"})
+    d2 = client.get("/v1/dashboard", headers=h).json()
+    assert d2["this_month"]["salary_received_kobo"] == 600_000 * NGN  # an internal move is not new income
+    assert d2["salary_remaining_kobo"] == d["salary_remaining_kobo"] + 10_000 * NGN
