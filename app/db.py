@@ -31,10 +31,25 @@ engine = _make_engine(get_settings().sqlalchemy_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+# Data migrations, applied in order at start-up. Each statement must be idempotent: it runs on every
+# cold start, and on an empty database it simply changes nothing. (create_all makes new tables.)
+MIGRATIONS = [
+    # 2026-12: provider statuses normalised to the port's status sets.
+    "UPDATE wallets SET provider_status = lower(provider_status) WHERE provider_status IN ('Active', 'Pending', 'Failed')",
+    "UPDATE payouts SET status = 'success' WHERE status = 'succeeded'",
+    "UPDATE payouts SET status = 'pending' WHERE status = 'processing'",
+    "UPDATE kyc_checks SET status = 'approved' WHERE status = 'passed'",
+    "UPDATE kyc_checks SET status = 'rejected' WHERE status = 'failed'",
+]
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (register tables)
 
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        for sql in MIGRATIONS:
+            conn.exec_driver_sql(sql)
 
 
 def get_db() -> Iterator[Session]:
