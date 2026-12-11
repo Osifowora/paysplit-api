@@ -236,14 +236,16 @@ def test_polling_fallback_records_income_once_when_webhooks_are_off(client, hepa
         {"id": "e1", "type": "TopUp", "amount": 600_000 * NGN, "fee": 0, "reference": "va-poll-1",
          "sender": {"accountName": "ACME LTD"}},
         {"id": "e2", "type": "Withdrawal", "amount": -5_000, "fee": 0, "reference": "x"},
+        {"id": "e3", "type": "Credit", "amount": 25_000 * NGN, "fee": 0, "reference": "employer-bonus-1"},
+        {"id": "e4", "type": "Credit", "amount": 5_000, "fee": 0, "reference": "ps.own-movement"},
     ]
     r = client.post("/v1/collection-account/sync", headers=h)
-    assert r.status_code == 200 and len(r.json()) == 1
+    assert r.status_code == 200 and len(r.json()) == 2  # top-up + wallet credit; own reference ignored
     assert client.get("/v1/cycles", headers=h).json()["total"] == 1  # auto split ran
     assert client.post("/v1/collection-account/sync", headers=h).json() == []  # not recorded twice
     cron = client.post("/v1/internal/cron", headers={"X-Cron-Secret": "cron-test"}).json()
     assert cron["credits_found"] == 0
-    assert client.get("/v1/pay-ins", headers=h).json()["total"] == 1
+    assert client.get("/v1/pay-ins", headers=h).json()["total"] == 2
     assert_books_balance()
 
 

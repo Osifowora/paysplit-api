@@ -86,6 +86,9 @@ def record_payin(db: Session, wallet: Wallet, txn: dict) -> PayIn | None:
     return payin
 
 
+INCOME_TYPES = ("TopUp", "Credit")
+
+
 def sync_collection_credits(db: Session, hepaid: HePaidClient, wallet: Wallet) -> list[PayIn]:
     """Polling fallback for when HePaid webhooks are not configured: read the wallet statement and
     record top-ups we have not seen. Only used when no webhook secret is set, so the two paths never
@@ -93,7 +96,10 @@ def sync_collection_credits(db: Session, hepaid: HePaidClient, wallet: Wallet) -
     data = hepaid.list_wallet_transactions(wallet.provider_reference) or {}
     new = []
     for item in data.get("items") or []:
-        if item.get("type") != "TopUp" or int(item.get("amount") or 0) <= 0:
+        # TopUp = bank transfer into the account number; Credit = wallet credit from an employer's
+        # HePaid balance. Our own movements use "ps." references and are never income.
+        ref = str(item.get("reference") or item.get("id") or "")
+        if item.get("type") not in INCOME_TYPES or int(item.get("amount") or 0) <= 0 or ref.startswith("ps."):
             continue
         payin = record_payin(db, wallet, {"reference": item.get("reference") or item.get("id"),
                                           "status": "Succeeded", "amount": int(item["amount"]),
