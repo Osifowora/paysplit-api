@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.db import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.security import rate_limiter  # noqa: E402
-from app.services import dojah as dojah_mod  # noqa: E402
+from app.services import kyc as kyc_mod  # noqa: E402
 from app.services import hepaid as hepaid_mod  # noqa: E402
 from app.services import notify as notify_mod  # noqa: E402
 from app.services.hepaid import HePaidError, sign_webhook  # noqa: E402
@@ -130,7 +130,7 @@ def emails():
 
 @pytest.fixture
 def client(hepaid, emails):
-    dojah_mod.set_dojah(FakeDojah())
+    kyc_mod.set_kyc(FakeDojah())
     with TestClient(app) as c:
         yield c
 

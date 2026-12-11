@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # client-supplied account name in that case (never in production).
     allow_unresolved_beneficiaries_in_test: bool = True
 
+    kyc_provider: str = "auto"  # dojah | prembly | auto (Prembly if its key is set)
+    prembly_base_url: str = "https://api.prembly.com"
+    prembly_api_key: str = ""
+    kyc_liveness_threshold: float = 90.0  # Prembly liveness confidence %, its suggested accept level
+
     dojah_base_url: str = "https://sandbox.dojah.io"
     dojah_app_id: str = ""
     dojah_secret_key: str = ""

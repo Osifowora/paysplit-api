@@ -11,7 +11,8 @@ from app.errors import AppError
 from app.models import KycCheck, User
 from app.schemas import IdentityIn, KycCheckOut, KycStatusOut, LivenessIn
 from app.security import decrypt_field, encrypt_field, rate_limiter
-from app.services.dojah import DojahError, get_dojah, names_from_entity, names_match
+from app.services.dojah import names_from_entity, names_match
+from app.services.kyc import KycError, get_kyc, provider_name
 from app.services.engine import tier_daily_limit
 from app.services.hepaid import get_hepaid
 from app.services.notify import audit, notify
@@ -46,7 +47,7 @@ def kyc_checks(user: User = Depends(get_current_user), db: Session = Depends(get
 @router.post("/identity", response_model=KycStatusOut)
 def verify_identity(body: IdentityIn, request: Request, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    """Verify a BVN or NIN with Dojah. On success the user reaches tier 1 and a collection account is opened."""
+    """Verify a BVN or NIN with the KYC provider (Prembly or Dojah). On success the user reaches tier 1 and a collection account is opened."""
     rate_limiter.check(f"kyc:{user.id}", limit=5, window_seconds=3600)
     if user.kyc_tier >= 1:
         raise AppError(409, "already_verified", "Identity is already verified")
@@ -54,9 +55,9 @@ def verify_identity(body: IdentityIn, request: Request, user: User = Depends(get
     check = KycCheck(user_id=user.id, check_type=body.id_type, status="error", id_last4=last4)
     db.add(check)
     try:
-        dojah = get_dojah()
-        entity = dojah.lookup_bvn(body.id_number) if body.id_type == "bvn" else dojah.lookup_nin(body.id_number)
-    except DojahError as e:
+        kyc = get_kyc()
+        entity = kyc.lookup_bvn(body.id_number) if body.id_type == "bvn" else kyc.lookup_nin(body.id_number)
+    except KycError as e:
         check.failure_reason = f"provider error {e.status}"
         audit(db, "kyc.identity_error", user_id=user.id, ip=client_ip(request), details={"status": e.status})
         db.commit()
@@ -66,7 +67,7 @@ def verify_identity(body: IdentityIn, request: Request, user: User = Depends(get
 
     first, last = names_from_entity(entity)
     matched = names_match(user.full_name, first, last)
-    check.summary = {"name_match": matched, "provider": "dojah"}
+    check.summary = {"name_match": matched, "provider": provider_name()}
     if get_settings().kyc_require_name_match and not matched:
         check.status = "failed"
         check.failure_reason = "Name on the ID does not match the account name"
@@ -107,11 +108,11 @@ def verify_liveness(body: LivenessIn, request: Request, user: User = Depends(get
     check = KycCheck(user_id=user.id, check_type="liveness", status="error", id_last4=user.kyc_id_last4)
     db.add(check)
     try:
-        dojah = get_dojah()
-        live = (dojah.liveness(body.selfie_image).get("liveness") or {})
-        match = dojah.verify_selfie(user.kyc_id_type, decrypt_field(user.kyc_id_encrypted), body.selfie_image,
+        kyc = get_kyc()
+        live = (kyc.liveness(body.selfie_image).get("liveness") or {})
+        match = kyc.verify_selfie(user.kyc_id_type, decrypt_field(user.kyc_id_encrypted), body.selfie_image,
                                     s.kyc_selfie_threshold).get("selfie_verification") or {}
-    except DojahError as e:
+    except KycError as e:
         check.failure_reason = f"provider error {e.status}"
         db.commit()
         raise AppError(502 if e.status in (0,) or e.status >= 500 else 422, "kyc_provider_error",
@@ -119,7 +120,7 @@ def verify_liveness(body: LivenessIn, request: Request, user: User = Depends(get
 
     passed = bool(live.get("liveness_check")) and bool(match.get("match"))
     check.summary = {"liveness_probability": live.get("liveness_probability"),
-                     "face_match_confidence": match.get("confidence_value"), "provider": "dojah"}
+                     "face_match_confidence": match.get("confidence_value"), "provider": provider_name()}
     if not passed:
         check.status = "failed"
         check.failure_reason = "Liveness or face match failed"
