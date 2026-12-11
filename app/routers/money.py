@@ -44,6 +44,7 @@ from app.providers.registry import payment_provider
 from app.services.engine import evaluate_split, run_cycle, unsplit_income
 from app.services import ledger
 from app.services.notify import audit, receipt_number
+from app.services.pdf import receipt_pdf, statement_pdf
 
 router = APIRouter(prefix="/v1")
 
@@ -135,16 +136,23 @@ def list_payouts(status: str | None = Query(None, description="pending | retryin
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get("/payouts/{payout_id}/receipt", response_model=ReceiptOut, tags=["Transactions"])
-def payout_receipt(payout_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+@router.get("/payouts/{payout_id}/receipt", response_model=ReceiptOut, tags=["Transactions"],
+            responses={200: {"content": {"application/pdf": {}}}})
+def payout_receipt(payout_id: str, format: str = Query("json", pattern="^(json|pdf)$"),
+                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The receipt for a payout, from the authoritative record. format=pdf downloads it."""
     p = db.get(Payout, payout_id)
     if p is None or p.user_id != user.id or p.status == "skipped":
         raise not_found("Receipt")
-    return ReceiptOut(
+    r = ReceiptOut(
         receipt_number=receipt_number(p.id), status=p.status, amount_kobo=p.amount_kobo, fee_kobo=p.fee_kobo,
         destination=p.recipient, rule_name=p.rule_name, cycle_id=p.cycle_id, created_at=p.created_at,
         completed_at=p.completed_at, provider_reference=p.reference, failure_reason=p.failure_reason,
     )
+    if format == "pdf":
+        return Response(receipt_pdf(r, user.full_name), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{r.receipt_number}.pdf"'})
+    return r
 
 
 # ---------------------------------------------------------------- balances & history
@@ -170,17 +178,67 @@ def balances_for(db: Session, user_id: str) -> BalancesOut:
     )
 
 
-def _payout_statuses(db: Session, entries) -> dict[str, str]:
-    ids = {e.payout_id for e in entries if e.payout_id}
-    return dict(db.execute(select(Payout.id, Payout.status).where(Payout.id.in_(ids))).all()) if ids else {}
+def _payout_statuses(db: Session, entries) -> dict:
+    """The payouts and pay-ins behind these entries, by id (for status, source and destination)."""
+    pids = {e.payout_id for e in entries if e.payout_id}
+    iids = {e.payin_id for e in entries if e.payin_id}
+    out = {p.id: p for p in db.scalars(select(Payout).where(Payout.id.in_(pids)))} if pids else {}
+    out.update({p.id: p for p in db.scalars(select(PayIn).where(PayIn.id.in_(iids)))} if iids else {})
+    return out
 
 
-def _tx_out(entry: JournalEntry, mine: set[str], statuses: dict[str, str]) -> TransactionOut:
+SALARY_ACCOUNT = "Salary account"
+TX_TYPES = {
+    "salary_received": (["pay_in"], None),
+    "wallet_allocation": (["payout_reserve", "payout_settled"], "wallet"),
+    "beneficiary_transfer": (["payout_reserve", "payout_settled"], "beneficiary"),
+    "refund": (["payout_released"], None),
+    "reversal": (["payout_reversed"], None),
+    "fee": (["transfer_fee", "transfer_fee_refund"], None),
+    "wallet_to_salary": (["wallet_to_salary"], None),
+}
+
+
+def _tx_type(entry: JournalEntry, payout: Payout | None) -> str:
+    for name, (kinds, dest) in TX_TYPES.items():
+        if entry.kind in kinds and (dest is None or (payout is not None and payout.destination_type == dest)):
+            return name
+    return "adjustment"
+
+
+def _to_name(p: Payout) -> str:
+    r = p.recipient or {}
+    if p.destination_type == "wallet":
+        return f"Wallet: {r.get('wallet_name', p.rule_name)}"
+    return f"{r.get('account_name')} ({r.get('bank_name') or r.get('bank_code')} ******{str(r.get('account_number'))[-4:]})"
+
+
+def _tx_out(entry: JournalEntry, mine: set[str], related: dict) -> TransactionOut:
     lines = [l for l in entry.lines if l.account_id in mine]
     net = sum(l.amount_kobo for l in lines if l.account.code in USER_FACING)
+    payout = related.get(entry.payout_id) if entry.payout_id else None
+    payin = related.get(entry.payin_id) if entry.payin_id else None
+    kind = _tx_type(entry, payout)
+    source = destination = None
+    if payin is not None:
+        source, destination = payin.sender_name or "Bank transfer", SALARY_ACCOUNT
+    elif payout is not None:
+        source, destination = SALARY_ACCOUNT, _to_name(payout)
+        if kind in ("refund", "reversal"):
+            source, destination = destination, SALARY_ACCOUNT
+    elif kind == "wallet_to_salary":
+        source, destination = entry.description.removeprefix("Moved from ").split(" to your")[0], SALARY_ACCOUNT
     return TransactionOut(
-        id=entry.id, reference=entry.reference, kind=entry.kind, description=entry.description, amount_kobo=net,
-        status=statuses.get(entry.payout_id, "success") if entry.payout_id else "success",
+        id=entry.id, reference=entry.reference, kind=entry.kind, type=kind, description=entry.description,
+        amount_kobo=net, status=payout.status if payout is not None else "success",
+        source=source, destination=destination,
+        category="salary" if payin is not None else (payout.destination_type if payout is not None else None),
+        rule_id=payout.rule_id if payout is not None else None,
+        rule_name=payout.rule_name if payout is not None else None,
+        provider_reference=payout.reference if payout is not None else (payin.provider_reference if payin else None),
+        fee_kobo=payout.fee_kobo if payout is not None else 0,
+        failure_reason=payout.failure_reason if payout is not None else None,
+        receipt_available=payout is not None and payout.status == "success",
         cycle_id=entry.cycle_id, payout_id=entry.payout_id, pay_in_id=entry.payin_id, created_at=entry.created_at,
         lines=[LineOut(account=l.account.code, account_name=l.account.name, amount_kobo=l.amount_kobo,
                        balance_after_kobo=l.balance_after_kobo) for l in lines],
@@ -188,7 +246,9 @@ def _tx_out(entry: JournalEntry, mine: set[str], statuses: dict[str, str]) -> Tr
 
 
 @router.get("/transactions", response_model=Page[TransactionOut], tags=["Transactions"])
-def transactions(kind: str | None = Query(None, description="pay_in, payout_reserve, payout_settled, ..."),
+def transactions(type_: str | None = Query(None, alias="type", description="salary_received | wallet_allocation | "
+                                            "beneficiary_transfer | wallet_to_salary | fee | refund | reversal"),
+                 kind: str | None = Query(None, description="Ledger entry kind: pay_in, payout_reserve, ..."),
                  status: str | None = Query(None, description="pending | retrying | success | failed | reversed"),
                  account: str | None = Query(None, description="'collection', 'in_transit' or a wallet id"),
                  beneficiary_id: str | None = Query(None, description="Transfers to this beneficiary"),
@@ -202,6 +262,14 @@ def transactions(kind: str | None = Query(None, description="pay_in, payout_rese
     q = select(JournalEntry).where(JournalEntry.user_id == user.id)
     if kind:
         q = q.where(JournalEntry.kind == kind)
+    if type_:
+        if type_ not in TX_TYPES:
+            raise AppError(422, "invalid_type", f"type is one of: {', '.join(TX_TYPES)}")
+        kinds, dest = TX_TYPES[type_]
+        q = q.where(JournalEntry.kind.in_(kinds))
+        if dest:
+            q = q.where(JournalEntry.payout_id.in_(select(Payout.id).where(Payout.user_id == user.id,
+                                                                           Payout.destination_type == dest)))
     if status:
         q = q.outerjoin(Payout, Payout.id == JournalEntry.payout_id)
         q = q.where(or_(Payout.status == "success", JournalEntry.payout_id.is_(None))) if status == "success" \
@@ -238,12 +306,13 @@ def transaction(entry_id: str, user: User = Depends(get_current_user), db: Sessi
 
 
 @router.get("/statements", response_model=StatementOut, tags=["Transactions"],
-            responses={200: {"content": {"text/csv": {}}}})
+            responses={200: {"content": {"text/csv": {}, "application/pdf": {}}}})
 def statement(account: str = Query("collection", description="'collection' or a savings wallet id"),
               from_date: datetime | None = Query(None, alias="from"), to_date: datetime | None = Query(None, alias="to"),
-              format: str = Query("json", pattern="^(json|csv)$"),
+              format: str = Query("json", pattern="^(json|csv|pdf)$"),
               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Account statement with opening and closing balances. Defaults to the last 30 days. format=csv downloads it."""
+    """Account statement for a period, with opening and closing balances that reconcile with the lines.
+    Defaults to the last 30 days. format=csv or format=pdf downloads it."""
     key = f"user:{user.id}:collection" if account == "collection" else f"wallet:{account}"
     acct = db.scalar(select(LedgerAccount).where(LedgerAccount.key == key, LedgerAccount.user_id == user.id))
     if acct is None:
@@ -269,6 +338,9 @@ def statement(account: str = Query("collection", description="'collection' or a 
         closing_balance_kobo=running, total_in_kobo=sum(l.amount_kobo for l in lines if l.amount_kobo > 0),
         total_out_kobo=-sum(l.amount_kobo for l in lines if l.amount_kobo < 0), lines=lines,
     )
+    if format == "pdf":
+        return Response(statement_pdf(out, user.full_name), media_type="application/pdf",
+                         headers={"Content-Disposition": f'attachment; filename="statement-{account}.pdf"'})
     if format == "csv":
         buf = io.StringIO()
         w = csv.writer(buf)
