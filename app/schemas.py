@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 T = TypeVar("T")
 
@@ -93,7 +93,7 @@ class UserOut(ORM):
     kyc_tier: int
     kyc_id_type: str | None
     kyc_id_last4: str | None
-    pay_day: int | None
+    expected_salary_day: int | None
     expected_income_kobo: int | None
     auto_split_on_credit: bool
     created_at: datetime
@@ -105,9 +105,12 @@ class ProfileUpdateIn(BaseModel):
 
 
 class PayScheduleIn(BaseModel):
-    pay_day: int | None = Field(default=None, ge=1, le=28, description="Day of month (Lagos time) to run the split")
+    expected_salary_day: int | None = Field(
+        default=None, ge=1, le=31, validation_alias=AliasChoices("expected_salary_day", "pay_day"),
+        description="Day of the month salary normally arrives (Lagos). In shorter months the last day is used. "
+                    "An estimate for display and reminders: it never starts a split by itself.")
     expected_income_kobo: int | None = Field(default=None, gt=0)
-    auto_split_on_credit: bool = True
+    auto_split_on_credit: bool = Field(True, description="Split automatically as soon as salary is confirmed")
 
 
 # ---------------------------------------------------------------- KYC
@@ -223,8 +226,7 @@ class RuleIn(BaseModel):
     destination_type: Literal["beneficiary", "wallet"]
     beneficiary_id: str | None = None
     wallet_id: str | None = None
-    priority: int = Field(default=100, ge=0, le=10_000)
-    active: bool = True
+    priority: int = Field(ge=1, le=10, description="1 runs first, 10 last; ties go to the older rule")
 
     @model_validator(mode="after")
     def _shape(self):
@@ -249,21 +251,30 @@ class RuleOut(ORM):
     beneficiary_id: str | None
     wallet_id: str | None
     priority: int
-    active: bool
+    status: Literal["draft", "active", "paused"]
     created_at: datetime
     updated_at: datetime
+    destination_name: str | None = None
+    can_execute: bool = False
+    blocked_reason: str | None = Field(None, description="Why this rule would not run right now, if it would not")
+
+
+class RuleDetailOut(RuleOut):
+    executions: list["PayoutOut"] = Field(description="This rule's results in past splits, newest first")
 
 
 class PreviewLine(BaseModel):
     rule_id: str
     rule_name: str
     requested_kobo: int
+    available_kobo: int = Field(description="Funds left when this rule's turn came")
     amount_kobo: int
     status: str
     reason: str | None
 
 
 class PreviewOut(BaseModel):
+    source: Literal["amount", "expected_income", "unsplit_income"] = "amount"
     base_kobo: int
     allocated_kobo: int
     remainder_kobo: int
@@ -281,9 +292,12 @@ class PayoutOut(ORM):
     beneficiary_id: str | None
     wallet_id: str | None
     recipient: dict | None
-    amount_kobo: int
+    amount_kobo: int = Field(description="Same as requested_kobo")
+    requested_kobo: int
+    available_kobo: int | None = Field(description="Funds left when this rule's turn came")
+    allocated_kobo: int = Field(description="What the rule actually got (0 if skipped, failed or reversed)")
     fee_kobo: int
-    status: str
+    status: str = Field(description="pending | retrying | success | failed | reversed | skipped")
     reference: str
     failure_reason: str | None
     attempts: int
@@ -294,11 +308,14 @@ class PayoutOut(ORM):
 class CycleOut(ORM):
     id: str
     period_key: str
-    trigger: str
-    status: str
-    base_kobo: int
-    allocated_kobo: int
+    trigger: str = Field(description="credit (automatic, on confirmed salary) | manual (Run Now) | admin (test pay-in)")
+    status: str = Field(description="pending | successful | partially_completed | failed")
+    base_kobo: int = Field(description="Salary split in this execution")
+    allocated_kobo: int = Field(description="Reserved for rules when the split ran")
     remainder_kobo: int
+    to_wallets_kobo: int = Field(description="Delivered to wallets")
+    to_beneficiaries_kobo: int = Field(description="Delivered to beneficiaries")
+    in_flight_kobo: int = Field(description="Awaiting the bank")
     created_at: datetime
     completed_at: datetime | None
 
@@ -418,9 +435,13 @@ class DashboardVerification(BaseModel):
 
 
 class NextSplitOut(BaseModel):
-    mode: Literal["on_credit", "pay_day", "on_credit_and_pay_day", "manual_only"]
-    next_date: date | None = Field(description="Next scheduled pay day (Lagos), if a pay day is set")
-    unsplit_income_kobo: int = Field(description="Income waiting in the collection account")
+    automatic: bool = Field(description="Splits run as soon as salary is confirmed")
+    expected_salary_date: date | None = Field(description="Expected, not confirmed (Lagos)")
+    expected_split_date: date | None = Field(description="The split follows the salary, once it arrives")
+    salary_status: Literal["received", "awaited", "expected", "not_set"] = Field(
+        description="received this month | awaited (expected date passed, nothing yet) | expected | not_set")
+    unsplit_income_kobo: int = Field(description="Confirmed income not yet split")
+    run_now_available: bool
     active_rules: int
     expected_income_kobo: int | None
 
@@ -440,3 +461,6 @@ class DashboardOut(BaseModel):
     last_cycle: CycleOut | None
     recent_activity: list[TransactionOut]
     unread_notifications: int
+
+
+RuleDetailOut.model_rebuild()

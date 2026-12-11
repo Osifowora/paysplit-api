@@ -33,13 +33,15 @@ from app.schemas import (
     Page,
     PayInOut,
     PayoutOut,
+    PreviewLine,
+    PreviewOut,
     ReceiptOut,
     StatementLine,
     StatementOut,
     TransactionOut,
 )
 from app.providers.registry import payment_provider
-from app.services.engine import run_cycle
+from app.services.engine import evaluate_split, run_cycle, unsplit_income
 from app.services import ledger
 from app.services.notify import audit, receipt_number
 
@@ -50,11 +52,26 @@ USER_FACING = ("collection", "savings")
 
 # ---------------------------------------------------------------- cycles
 
+@router.get("/cycles/preview", response_model=PreviewOut, tags=["Pay cycles"])
+def run_now_preview(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The review before Run Now: your active rules applied to the confirmed income not yet split, with the
+    same checks the real run makes (funds left, destination, daily limit). Nothing moves."""
+    base = unsplit_income(db, user.id)
+    by_id, plan = evaluate_split(db, user, base)
+    return PreviewOut(
+        source="unsplit_income", base_kobo=base, allocated_kobo=plan.allocated_kobo,
+        remainder_kobo=plan.remainder_kobo,
+        lines=[PreviewLine(rule_id=a.rule_id, rule_name=by_id[a.rule_id].name, requested_kobo=a.requested_kobo,
+                           available_kobo=a.available_kobo, amount_kobo=a.amount_kobo, status=a.status,
+                           reason=a.reason) for a in plan.allocations])
+
+
 @router.post("/cycles/run", response_model=CycleDetailOut, tags=["Pay cycles"])
 def run_now(request: Request, idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=100),
             user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Split all income received since the last split, now. Repeating a request with the same
-    Idempotency-Key returns the same cycle instead of running again."""
+    """Run Now: split confirmed income that has not been split yet (review it first with GET
+    /v1/cycles/preview). Money already split or reserved is never split again, and repeating a request
+    with the same Idempotency-Key returns the same execution. Recorded as trigger `manual`."""
     cycle = run_cycle(db, payment_provider(), user, "manual", f"manual:{idempotency_key}")
     audit(db, "cycle.manual_run", user_id=user.id, target_type="cycle", target_id=cycle.id, ip=client_ip(request))
     db.commit()

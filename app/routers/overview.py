@@ -45,7 +45,7 @@ from app.schemas import (
 )
 from app.security import rate_limiter
 from app.services import ledger
-from app.services.engine import lagos_now, next_pay_date, payouts_used_today
+from app.services.engine import active_rules, lagos_now, next_pay_date, payouts_used_today, salary_status, unsplit_income
 from app.services.notify import audit
 from app.services.wallets import get_collection_wallet
 
@@ -65,14 +65,14 @@ def _recent(db: Session, user: User, limit: int | None):
 @router.get("/dashboard", response_model=DashboardOut, tags=["Dashboard"])
 def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Everything the home screen needs in one call: verification status and limits, balances, the
-    collection account's bank details, the next scheduled split, the last cycle and recent activity."""
+    collection account's bank details, the expected salary date (labelled as expected), whether salary is
+    awaited, whether Run Now is available, the last split and recent activity."""
     kyc = kyc_status(db, user)
     col = get_collection_wallet(db, user.id)
-    unsplit = ledger.balance(db, ledger.collection_account(db, user.id)) if col else 0
-    rules = db.scalar(select(func.count(SplitRule.id)).where(
-        SplitRule.user_id == user.id, SplitRule.active.is_(True), SplitRule.deleted_at.is_(None)))
-    mode = {(True, True): "on_credit_and_pay_day", (True, False): "on_credit", (False, True): "pay_day",
-            (False, False): "manual_only"}[(bool(user.auto_split_on_credit), bool(user.pay_day))]
+    now = lagos_now()
+    unsplit = unsplit_income(db, user.id)
+    rules = len(active_rules(db, user.id))
+    expected = next_pay_date(user.pay_day, now).date() if user.pay_day else None
     last = db.scalar(select(PayCycle).where(PayCycle.user_id == user.id).order_by(PayCycle.created_at.desc()))
     unread = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id,
                                                                  Notification.read_at.is_(None)))
@@ -85,8 +85,10 @@ def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_
         collection_account=CollectionDetails(bank_name=col.bank_name, account_number=col.account_number,
                                              account_name=col.account_name, status=col.provider_status) if col else None,
         next_split=NextSplitOut(
-            mode=mode, next_date=next_pay_date(user.pay_day, lagos_now()).date() if user.pay_day else None,
-            unsplit_income_kobo=unsplit, active_rules=rules, expected_income_kobo=user.expected_income_kobo),
+            automatic=user.auto_split_on_credit, expected_salary_date=expected, expected_split_date=expected,
+            salary_status=salary_status(db, user, now), unsplit_income_kobo=unsplit,
+            run_now_available=bool(unsplit and rules and user.kyc_tier >= 1 and col),
+            active_rules=rules, expected_income_kobo=user.expected_income_kobo),
         last_cycle=CycleOut.model_validate(last) if last else None,
         recent_activity=_recent(db, user, 5),
         unread_notifications=unread,

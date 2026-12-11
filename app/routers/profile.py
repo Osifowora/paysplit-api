@@ -34,7 +34,8 @@ def update_profile(body: ProfileUpdateIn, request: Request, user: User = Depends
 @router.put("/pay-schedule", response_model=UserOut)
 def set_pay_schedule(body: PayScheduleIn, request: Request, user: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
-    """When to split: on every salary credit, and/or on a fixed day of the month."""
+    """Your expected salary day (1-31) and income, and whether to split automatically when salary arrives.
+    The expected day is shown on the dashboard and used for reminders; it never starts a split."""
     if body.expected_income_kobo:
         rules = db.scalars(select(SplitRule).where(SplitRule.user_id == user.id, SplitRule.active.is_(True),
                                                    SplitRule.deleted_at.is_(None))).all()
@@ -43,7 +44,7 @@ def set_pay_schedule(body: PayScheduleIn, request: Request, user: User = Depends
             body.expected_income_kobo)
         if problems:
             raise AppError(422, "rules_exceed_income", problems[0], {"problems": problems})
-    user.pay_day = body.pay_day
+    user.pay_day = body.expected_salary_day
     user.expected_income_kobo = body.expected_income_kobo
     user.auto_split_on_credit = body.auto_split_on_credit
     audit(db, "pay_schedule.updated", user_id=user.id, ip=client_ip(request), details=body.model_dump())
