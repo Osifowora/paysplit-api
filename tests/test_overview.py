@@ -1,0 +1,57 @@
+"""Dashboard, data export, history filters and ledger-derived balances."""
+import json
+
+from app.db import SessionLocal
+from app.models import LedgerAccount
+from tests.test_api import NGN, credit, setup_rules, verified_user
+
+
+def test_dashboard_shows_balances_next_split_and_activity(client, hepaid):
+    h = verified_user(client)
+    setup_rules(client, h)
+    client.put("/v1/me/pay-schedule", json={"pay_day": 25, "auto_split_on_credit": True}, headers=h)
+    credit(client, h, 600_000 * NGN, "va-1")
+    d = client.get("/v1/dashboard", headers=h).json()
+    assert d["verification"]["verification_status"] == "approved" and d["verification"]["tier"] == 2
+    assert d["verification"]["used_today_kobo"] == 210_000 * NGN  # tithe + mum + bro reserved today
+    assert d["collection_account"]["account_number"]
+    assert d["next_split"]["mode"] == "on_credit_and_pay_day" and d["next_split"]["next_date"].endswith("-25")
+    assert d["next_split"]["active_rules"] == 4 and d["last_cycle"]["base_kobo"] == 600_000 * NGN
+    assert len(d["recent_activity"]) == 5 and d["unread_notifications"] > 0
+    by = {a["account"]: a["balance_kobo"] for a in d["balances"]["accounts"]}
+    assert by["collection"] == 190_000 * NGN - 3 * 1075 and by["savings"] == 200_000 * NGN
+
+
+def test_history_filters(client, hepaid):
+    h = verified_user(client)
+    setup_rules(client, h)
+    credit(client, h, 600_000 * NGN, "va-1")
+    tx = lambda **p: client.get("/v1/transactions", params=p, headers=h).json()  # noqa: E731
+    assert tx(status="pending")["total"] == 6  # 3 bank transfers in flight: a reservation and a fee each
+    assert all(t["status"] == "pending" for t in tx(status="pending")["items"])
+    assert tx(kind="pay_in")["items"][0]["amount_kobo"] == 600_000 * NGN
+    savings = next(w for w in client.get("/v1/wallets", headers=h).json())
+    assert tx(account=savings["id"])["total"] == 1
+    assert tx(q="Tithe")["total"] >= 1 and tx(q="no-such-thing")["total"] == 0
+    assert client.get("/v1/transactions", params={"account": "nope"}, headers=h).status_code == 404
+    assert client.get("/v1/payouts", params={"destination_type": "wallet"}, headers=h).json()["total"] == 1
+
+
+def test_data_export_has_everything_and_nothing_secret(client, hepaid):
+    h = verified_user(client)
+    setup_rules(client, h)
+    credit(client, h, 600_000 * NGN, "va-1")
+    r = client.get("/v1/me/export", headers=h)
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    data = r.json()
+    for key in ("profile", "verification", "sessions", "beneficiaries", "split_rules", "pay_ins", "payouts",
+                "ledger_transactions", "notifications", "audit_log"):
+        assert data[key], key
+    raw = json.dumps(data)
+    assert "22222222222" not in raw and "password" not in raw.lower() and "refresh_token" not in raw
+    actions = [a["action"] for a in client.get("/v1/me/audit-log", headers=h).json()["items"]]
+    assert "privacy.data_exported" in actions
+
+
+def test_balances_have_no_stored_column_and_are_derived_from_lines():
+    assert not hasattr(LedgerAccount, "balance_kobo")
