@@ -63,7 +63,7 @@ def _scrub(event, _hint):
 
 def setup_sentry() -> bool:
     s = get_settings()
-    if not s.sentry_dsn:
+    if not s.sentry_dsn or s.app_env == "development":  # local runs never report
         return False
     try:
         import sentry_sdk
