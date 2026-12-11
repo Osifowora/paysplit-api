@@ -100,7 +100,7 @@ an upcoming-split reminder, a monthly summary and new sign-in alerts. No extra d
   every step is idempotent.
 
 **Scheduling**: Vercel Cron (daily, the free-plan limit) plus a **GitHub Actions** workflow every 30
-minutes. Both call the same protected `/v1/internal/cron` endpoint, which runs due pay-day splits,
+minutes. Both call the same protected `/v1/internal/cron` endpoint, which splits confirmed salary not yet split,
 retries pending payouts and polls transfers still processing. Running a split twice is harmless by
 design, so overlapping triggers are safe.
 

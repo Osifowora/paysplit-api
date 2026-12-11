@@ -1,7 +1,8 @@
 name: PaySplit scheduler
 
-# Render's free tier sleeps, so the scheduler lives here: every 30 minutes it calls the API's
-# protected cron endpoint, which runs pay-day splits, retries pending payouts and polls transfers.
+# Vercel's free plan runs cron once a day, so this calls the API's protected cron endpoint every 30 minutes
+# (GitHub may delay scheduled runs). Each tick splits confirmed salary not yet split, retries pending payouts,
+# polls transfer status, and sends salary reminders and monthly summaries.
 on:
   schedule:
     - cron: "*/30 * * * *"
