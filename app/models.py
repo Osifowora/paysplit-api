@@ -56,9 +56,13 @@ class User(Base):
     kyc_verified_name: Mapped[str | None] = mapped_column(String(200))
 
     # Pay schedule
-    pay_day: Mapped[int | None] = mapped_column(Integer)  # 1..28, Lagos time
+    pay_day: Mapped[int | None] = mapped_column(Integer)  # expected salary day 1..31 (an estimate, never a trigger)
     expected_income_kobo: Mapped[int | None] = mapped_column(BigInteger)
     auto_split_on_credit: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    @property
+    def expected_salary_day(self) -> int | None:
+        return self.pay_day
 
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -154,8 +158,9 @@ class SplitRule(Base):
     destination_type: Mapped[str] = mapped_column(String(16))  # beneficiary | wallet
     beneficiary_id: Mapped[str | None] = mapped_column(ForeignKey("beneficiaries.id"))
     wallet_id: Mapped[str | None] = mapped_column(ForeignKey("wallets.id"))
-    priority: Mapped[int] = mapped_column(Integer, default=100)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    priority: Mapped[int] = mapped_column(Integer, default=10)  # 1 (first) .. 10 (last)
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | active | paused
+    active: Mapped[bool] = mapped_column(Boolean, default=False)  # kept in step with status == "active"
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -233,9 +238,10 @@ class PayCycle(Base):
 
     id: Mapped[str] = _id()
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
-    period_key: Mapped[str] = mapped_column(String(150))  # 2026-12 (auto) or manual:<key>
-    trigger: Mapped[str] = mapped_column(String(16))  # credit | schedule | manual
-    status: Mapped[str] = mapped_column(String(20), default="processing")
+    period_key: Mapped[str] = mapped_column(String(150))  # credit:<first pay-in id> or manual:<idempotency key>
+    trigger: Mapped[str] = mapped_column(String(16))  # credit (automatic) | manual | admin
+    # pending | successful | partially_completed | failed
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     base_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
     allocated_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
     remainder_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -243,6 +249,21 @@ class PayCycle(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     payouts: Mapped[list["Payout"]] = relationship(back_populates="cycle", order_by="Payout.created_at")
+
+    def _sum(self, destination_type: str) -> int:
+        return sum(p.amount_kobo for p in self.payouts if p.status == "success" and p.destination_type == destination_type)
+
+    @property
+    def to_wallets_kobo(self) -> int:
+        return self._sum("wallet")
+
+    @property
+    def to_beneficiaries_kobo(self) -> int:
+        return self._sum("beneficiary")
+
+    @property
+    def in_flight_kobo(self) -> int:
+        return sum(p.amount_kobo for p in self.payouts if p.status in ("pending", "retrying"))
 
 
 class Payout(Base):
@@ -257,9 +278,10 @@ class Payout(Base):
     beneficiary_id: Mapped[str | None] = mapped_column(ForeignKey("beneficiaries.id"))
     wallet_id: Mapped[str | None] = mapped_column(ForeignKey("wallets.id"))
     recipient: Mapped[dict | None] = mapped_column(JSON)  # snapshot at send time
-    amount_kobo: Mapped[int] = mapped_column(BigInteger)
+    amount_kobo: Mapped[int] = mapped_column(BigInteger)  # the amount the rule asked for
+    available_kobo: Mapped[int | None] = mapped_column(BigInteger)  # funds left when the rule's turn came
     fee_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
-    # pending -> processing -> succeeded | failed | reversed ; or skipped
+    # pending | retrying -> success | failed | reversed ; or skipped (with the reason in failure_reason)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     reference: Mapped[str] = mapped_column(String(100), unique=True)
     provider_id: Mapped[str | None] = mapped_column(String(64))
@@ -270,6 +292,15 @@ class Payout(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     cycle: Mapped[PayCycle] = relationship(back_populates="payouts")
+
+    @property
+    def requested_kobo(self) -> int:
+        return self.amount_kobo
+
+    @property
+    def allocated_kobo(self) -> int:
+        """What the rule actually got: nothing if it was skipped, failed or reversed."""
+        return self.amount_kobo if self.status in ("pending", "retrying", "success") else 0
 
 
 # ---------------------------------------------------------------- platform

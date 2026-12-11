@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -32,8 +32,9 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 
 # Migrations, applied in order at start-up. Each statement must be idempotent: it runs on every cold
-# start, and on a fresh database it changes nothing. (create_all makes new tables.) Optional second
-# item: the only dialect it runs on.
+# start, and on a fresh database it changes nothing. create_all makes new tables and _add_new_columns
+# adds new nullable columns to existing ones, before these run. Optional second item: the only dialect
+# it runs on.
 MIGRATIONS = [
     # 2026-12: provider statuses normalised to the port's status sets.
     "UPDATE wallets SET provider_status = lower(provider_status) WHERE provider_status IN ('Active', 'Pending', 'Failed')",
@@ -43,7 +44,33 @@ MIGRATIONS = [
     "UPDATE kyc_checks SET status = 'rejected' WHERE status = 'failed'",
     # 2026-12: balances are derived from ledger lines; the stored balance column is gone.
     ("ALTER TABLE ledger_accounts DROP COLUMN IF EXISTS balance_kobo", "postgresql"),
+    # 2026-12 (PRD): rules are draft | active | paused with priorities 1..10; cycles use the PRD statuses;
+    # skipped payouts record the funds that were available.
+    "UPDATE split_rules SET status = CASE WHEN active THEN 'active' ELSE 'paused' END WHERE status IS NULL",
+    "UPDATE split_rules SET priority = 10 WHERE priority > 10",
+    "UPDATE split_rules SET priority = 1 WHERE priority < 1",
+    "UPDATE pay_cycles SET status = 'pending' WHERE status = 'processing'",
+    "UPDATE pay_cycles SET status = 'partially_completed' WHERE status = 'partially_failed'",
+    "UPDATE pay_cycles SET status = 'failed' WHERE status = 'completed' AND id IN (SELECT cycle_id FROM payouts) "
+    "AND id NOT IN (SELECT cycle_id FROM payouts WHERE status = 'success')",
+    "UPDATE pay_cycles SET status = 'partially_completed' WHERE status = 'completed' AND id IN "
+    "(SELECT cycle_id FROM payouts WHERE status IN ('skipped', 'failed', 'reversed'))",
+    "UPDATE pay_cycles SET status = 'successful' WHERE status = 'completed'",
 ]
+
+
+def _add_new_columns(conn) -> None:
+    """ALTER TABLE ... ADD COLUMN for model columns an existing table lacks (new columns are nullable,
+    or get their value from a migration below)."""
+    insp = inspect(conn)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name not in have:
+                kind = col.type.compile(dialect=conn.dialect)
+                conn.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {kind}')
 
 
 def init_db() -> None:
@@ -51,6 +78,7 @@ def init_db() -> None:
 
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
+        _add_new_columns(conn)
         for step in MIGRATIONS:
             sql, dialect = (step, None) if isinstance(step, str) else step
             if dialect in (None, engine.dialect.name):
