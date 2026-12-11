@@ -3,7 +3,7 @@ import json
 import sys
 import uuid
 
-from app.services.hepaid import HePaidError, get_hepaid
+from app.providers.hepaid import HePaidError, get_hepaid
 
 
 def step(name, fn):

@@ -1,13 +1,26 @@
-"""HePaid payment gateway client (test mode) and webhook signature check."""
+"""HePaid: the HTTP client, and the adapter that puts it behind the PaymentProvider port."""
 import hashlib
 import hmac
 import logging
 import time
 import uuid
 
+import json
+from contextlib import contextmanager
+
 import httpx
 
 from app.config import get_settings
+from app.providers.base import (
+    AccountHolder,
+    AccountInfo,
+    BankRecipient,
+    IncomingCredit,
+    ProviderError,
+    ProviderEvent,
+    ResolvedAccount,
+    TransferResult,
+)
 
 log = logging.getLogger("paysplit.hepaid")
 
@@ -152,3 +165,158 @@ def sign_webhook(raw_body: bytes, secret: str, t: int | None = None) -> str:
     t = t or int(time.time())
     sig = hmac.new(secret.encode(), f"{t}.".encode() + raw_body, hashlib.sha256).hexdigest()
     return f"t={t},v1={sig}"
+
+
+# ---------------------------------------------------------------- adapter
+
+_TRANSFER_STATUS = {"Succeeded": "success", "Pending": "pending", "Processing": "pending",
+                    "Failed": "failed", "Reversed": "reversed"}
+_INCOME_TYPES = ("TopUp", "Credit")  # bank transfer into the account number; credit from another HePaid balance
+_OWN_PREFIX = "ps."  # references PaySplit gives its own movements: never income
+
+
+@contextmanager
+def _translated():
+    try:
+        yield
+    except HePaidError as e:
+        raise ProviderError(e.status, e.code, e.message, e.retryable, e.details) from e
+
+
+def _account(data: dict) -> AccountInfo:
+    funding = data.get("fundingAccount") or {}
+    acc = (funding.get("accounts") or [{}])[0]
+    bal = data.get("balance") or {}
+    return AccountInfo(
+        status=(data.get("status") or "pending").lower(),
+        provider_id=data.get("id"),
+        account_number=acc.get("accountNumber"),
+        bank_name=acc.get("bankName"),
+        bank_code=acc.get("bankCode"),
+        account_name=acc.get("accountName") or funding.get("accountName"),
+        available_kobo=int(bal["available"]) if bal.get("available") is not None else None,
+        in_transit_kobo=int(bal["inTransit"]) if bal.get("inTransit") is not None else None,
+        failure_reason=data.get("failureReason"),
+    )
+
+
+def _transfer(data: dict, default: str = "pending") -> TransferResult:
+    return TransferResult(
+        status=_TRANSFER_STATUS.get(data.get("status") or "", default),
+        reference=data.get("reference"),
+        provider_id=data.get("id"),
+        fee_kobo=int(data.get("fee") or 0),
+        failure_reason=data.get("failureReason"),
+    )
+
+
+class HePaidPaymentProvider:
+    name = "hepaid"
+
+    def __init__(self, client: HePaidClient):
+        self._c = client
+
+    def open_account(self, reference: str, holder: AccountHolder) -> AccountInfo:
+        with _translated():
+            try:
+                data = self._c.create_wallet(
+                    reference=reference, email=holder.email, external_id=holder.external_id, name=holder.name,
+                    identity_type="Bvn" if holder.id_type == "bvn" else "Nin", identity_number=holder.id_number,
+                    account_name=holder.account_name, phone=holder.phone)
+            except HePaidError as e:
+                if e.code != "duplicate_reference":
+                    raise
+                data = self._c.get_wallet(reference)  # already opened under this reference
+        return _account(data or {})
+
+    def get_account(self, reference: str) -> AccountInfo:
+        with _translated():
+            return _account(self._c.get_wallet(reference) or {})
+
+    def list_incoming_credits(self, account_reference: str) -> list[IncomingCredit]:
+        with _translated():
+            data = self._c.list_wallet_transactions(account_reference) or {}
+        credits = []
+        for item in data.get("items") or []:
+            ref = str(item.get("reference") or item.get("id") or "")
+            amount = int(item.get("amount") or 0)
+            if item.get("type") in _INCOME_TYPES and amount > 0 and ref and not ref.startswith(_OWN_PREFIX):
+                sender = item.get("sender") or {}
+                credits.append(IncomingCredit(ref, amount, sender.get("accountName"), sender.get("accountNumber"),
+                                              sender.get("bankCode")))
+        return credits
+
+    def pay_in(self, account_reference: str, reference: str, amount_kobo: int, narration: str) -> None:
+        with _translated():
+            self._c.credit_wallet(wallet_reference=account_reference, reference=reference, amount=amount_kobo,
+                                  narration=narration)
+
+    def transfer(self, reference: str, amount_kobo: int, narration: str, recipient: BankRecipient,
+                 source_account: str) -> TransferResult:
+        with _translated():
+            try:
+                data = self._c.create_transfer(
+                    reference=reference, amount=amount_kobo, narration=narration, bank_code=recipient.bank_code,
+                    account_number=recipient.account_number, account_name=recipient.account_name,
+                    bank_name=recipient.bank_name, source_wallet=source_account)
+            except HePaidError as e:
+                if e.code != "duplicate_reference":
+                    raise
+                data = self._c.get_transfer(reference)  # sent before: read its real state
+        return _transfer(data or {})
+
+    def move_to_wallet(self, reference: str, amount_kobo: int, narration: str, source_account: str,
+                       target_account: str) -> TransferResult:
+        with _translated():
+            try:
+                data = self._c.credit_wallet(wallet_reference=target_account, reference=reference,
+                                             amount=amount_kobo, narration=narration,
+                                             source_wallet_reference=source_account) or {}
+            except HePaidError as e:
+                if e.code != "duplicate_reference":
+                    raise
+                data = {"reference": reference}  # the credit already happened under this reference
+        # Wallet-to-wallet credits settle inside the request.
+        return TransferResult("success", reference, data.get("id"), 0, None)
+
+    def get_transfer(self, reference: str) -> TransferResult:
+        with _translated():
+            return _transfer(self._c.get_transfer(reference) or {})
+
+    def list_banks(self) -> list[dict]:
+        with _translated():
+            return [{"code": b["code"], "name": b["name"]} for b in (self._c.list_banks() or [])]
+
+    def resolve_account(self, bank_code: str, account_number: str) -> ResolvedAccount:
+        with _translated():
+            info = self._c.resolve_account(bank_code, account_number) or {}
+        if not info.get("accountName"):
+            raise ProviderError(422, "invalid_recipient", "Account name not returned")
+        return ResolvedAccount(info["accountName"], info.get("bankName"))
+
+    @property
+    def webhooks_enabled(self) -> bool:
+        return bool(get_settings().hepaid_webhook_secret)
+
+    def verify_webhook(self, raw_body: bytes, headers) -> bool:
+        return verify_webhook_signature(raw_body, headers.get("HePaid-Signature"),
+                                        get_settings().hepaid_webhook_secret)
+
+    def parse_webhook(self, raw_body: bytes) -> ProviderEvent:
+        event = json.loads(raw_body)
+        event_id, etype, data = str(event.get("id")), event.get("type", ""), event.get("data") or {}
+        if etype in ("wallet.credited", "virtual_account.credited"):
+            holder = data.get("wallet") or data.get("virtualAccount") or {}
+            txn = data.get("transaction") or {}
+            ref = txn.get("reference") or txn.get("id")
+            amount = int(txn.get("amountPaid") or txn.get("amount") or 0)
+            final = not txn.get("status") or txn.get("status") == "Succeeded"
+            if not ref or amount <= 0 or not final:
+                return ProviderEvent(event_id, "ignored", etype, payload=event)
+            sender = txn.get("sender") or {}
+            credit = IncomingCredit(str(ref), amount, sender.get("accountName"), sender.get("accountNumber"),
+                                    sender.get("bankCode"))
+            return ProviderEvent(event_id, "credit", etype, holder.get("reference"), credit=credit, payload=event)
+        if etype in ("transfer.succeeded", "transfer.failed", "transfer.reversed"):
+            return ProviderEvent(event_id, "transfer", etype, transfer=_transfer(data), payload=event)
+        return ProviderEvent(event_id, "ignored", etype, payload=event)

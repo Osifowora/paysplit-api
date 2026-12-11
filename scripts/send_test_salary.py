@@ -12,7 +12,7 @@ import uuid
 import httpx
 
 from app.config import get_settings
-from app.services.hepaid import get_hepaid
+from app.providers.registry import payment_provider
 
 
 def main(base: str, email: str, password: str, naira: str = "600000") -> None:
@@ -25,8 +25,7 @@ def main(base: str, email: str, password: str, naira: str = "600000") -> None:
     user_id = c.get("/v1/me", headers=h).json()["id"]
     amount = int(naira) * 100
     ref = f"salary.test.{uuid.uuid4().hex[:12]}"
-    get_hepaid().credit_wallet(wallet_reference=f"col.{user_id}", reference=ref, amount=amount,
-                               narration="Test salary")
+    payment_provider().pay_in(f"col.{user_id}", ref, amount, "Test salary")
     print(f"Credited NGN {int(naira):,} ({ref}). Syncing...")
     print(c.post("/v1/collection-account/sync", headers=h).json())
 
