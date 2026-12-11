@@ -31,8 +31,9 @@ engine = _make_engine(get_settings().sqlalchemy_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
-# Data migrations, applied in order at start-up. Each statement must be idempotent: it runs on every
-# cold start, and on an empty database it simply changes nothing. (create_all makes new tables.)
+# Migrations, applied in order at start-up. Each statement must be idempotent: it runs on every cold
+# start, and on a fresh database it changes nothing. (create_all makes new tables.) Optional second
+# item: the only dialect it runs on.
 MIGRATIONS = [
     # 2026-12: provider statuses normalised to the port's status sets.
     "UPDATE wallets SET provider_status = lower(provider_status) WHERE provider_status IN ('Active', 'Pending', 'Failed')",
@@ -40,6 +41,8 @@ MIGRATIONS = [
     "UPDATE payouts SET status = 'pending' WHERE status = 'processing'",
     "UPDATE kyc_checks SET status = 'approved' WHERE status = 'passed'",
     "UPDATE kyc_checks SET status = 'rejected' WHERE status = 'failed'",
+    # 2026-12: balances are derived from ledger lines; the stored balance column is gone.
+    ("ALTER TABLE ledger_accounts DROP COLUMN IF EXISTS balance_kobo", "postgresql"),
 ]
 
 
@@ -48,8 +51,10 @@ def init_db() -> None:
 
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
-        for sql in MIGRATIONS:
-            conn.exec_driver_sql(sql)
+        for step in MIGRATIONS:
+            sql, dialect = (step, None) if isinstance(step, str) else step
+            if dialect in (None, engine.dialect.name):
+                conn.exec_driver_sql(sql)
 
 
 def get_db() -> Iterator[Session]:

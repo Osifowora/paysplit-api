@@ -1,8 +1,11 @@
 """Double-entry ledger.
 
-Every movement is a JournalEntry whose lines sum to zero. Account balances are
-kept on the account row (updated under a row lock in the same transaction) so
-reads are cheap; `verify_balances` recomputes them from the lines.
+Every movement is a JournalEntry whose lines sum to zero. Entries are append-only: nothing is
+updated or deleted, and corrections are new entries (release, reversal, fee refund).
+
+Balances are derived from the lines, never stored and mutated: `balance` and `balances` sum them.
+Each line also records the account's running balance after it, computed while the account row is
+locked, so concurrent posts to one account are serialised.
 
 Sign convention: a positive line increases the account. `system:external`
 represents the outside world and goes negative as money enters PaySplit.
@@ -81,28 +84,45 @@ def post_entry(
     )
     db.add(entry)
     db.flush()
+    running = balances(db, ids)
     for acct, amt in lines:
-        a = locked[acct.id]
-        a.balance_kobo = int(a.balance_kobo) + int(amt)
-        db.add(LedgerLine(entry_id=entry.id, account_id=a.id, amount_kobo=amt, balance_after_kobo=a.balance_kobo))
+        running[acct.id] += int(amt)
+        db.add(LedgerLine(entry_id=entry.id, account_id=locked[acct.id].id, amount_kobo=amt,
+                          balance_after_kobo=running[acct.id]))
     db.flush()
     return entry
 
 
+def balances(db: Session, account_ids) -> dict[str, int]:
+    """Derived balances: the sum of each account's lines."""
+    ids = list(account_ids)
+    out = {i: 0 for i in ids}
+    if ids:
+        rows = db.execute(select(LedgerLine.account_id, func.sum(LedgerLine.amount_kobo))
+                          .where(LedgerLine.account_id.in_(ids)).group_by(LedgerLine.account_id))
+        out.update({aid: int(total) for aid, total in rows})
+    return out
+
+
+def balance(db: Session, account: LedgerAccount) -> int:
+    return balances(db, [account.id])[account.id]
+
+
+NEVER_NEGATIVE = ("collection", "in_transit", "savings", "fees")
+
+
 def verify_balances(db: Session, user_id: str | None = None) -> list[dict]:
-    """Accounts whose stored balance differs from the sum of their lines (should be empty)."""
+    """Accounts in an impossible state (should be empty): user money and fees can never be negative.
+    Only system:external, the outside world, goes negative as money enters PaySplit."""
     q = (
         select(LedgerAccount, func.coalesce(func.sum(LedgerLine.amount_kobo), 0))
         .outerjoin(LedgerLine, LedgerLine.account_id == LedgerAccount.id)
+        .where(LedgerAccount.code.in_(NEVER_NEGATIVE))
         .group_by(LedgerAccount.id)
     )
     if user_id:
         q = q.where(LedgerAccount.user_id == user_id)
-    return [
-        {"account": a.key, "stored": a.balance_kobo, "computed": int(total)}
-        for a, total in db.execute(q)
-        if int(total) != a.balance_kobo
-    ]
+    return [{"account": a.key, "balance": int(total)} for a, total in db.execute(q) if int(total) < 0]
 
 
 def trial_balance(db: Session) -> int:

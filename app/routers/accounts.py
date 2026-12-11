@@ -34,7 +34,7 @@ router = APIRouter(prefix="/v1")
 def _wallet_out(db: Session, w: Wallet) -> WalletOut:
     key = f"user:{w.user_id}:collection" if w.kind == "collection" else f"wallet:{w.id}"
     acct = db.scalar(select(LedgerAccount).where(LedgerAccount.key == key))
-    return WalletOut.model_validate(w).model_copy(update={"balance_kobo": acct.balance_kobo if acct else 0})
+    return WalletOut.model_validate(w).model_copy(update={"balance_kobo": ledger.balance(db, acct) if acct else 0})
 
 
 # ---------------------------------------------------------------- collection account
@@ -91,8 +91,8 @@ def reconcile_collection(user: User = Depends(get_current_user), db: Session = D
     w = get_collection_wallet(db, user.id)
     if w is None:
         raise not_found("Collection account")
-    ledger_bal = ledger.collection_account(db, user.id).balance_kobo
-    transit = ledger.in_transit_account(db, user.id).balance_kobo
+    ledger_bal = ledger.balance(db, ledger.collection_account(db, user.id))
+    transit = ledger.balance(db, ledger.in_transit_account(db, user.id))
     db.commit()
     try:
         info = payment_provider().get_account(w.provider_reference)

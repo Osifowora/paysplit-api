@@ -176,7 +176,7 @@ class LedgerAccount(Base):
     code: Mapped[str] = mapped_column(String(16))  # collection | in_transit | savings | external | fees
     wallet_id: Mapped[str | None] = mapped_column(ForeignKey("wallets.id"))
     name: Mapped[str] = mapped_column(String(100))
-    balance_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
+    # No stored balance: balances are always derived from ledger_lines (see services/ledger.py).
     created_at: Mapped[datetime] = _created()
 
 
