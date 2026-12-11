@@ -6,7 +6,8 @@ import uuid
 # Configure before the app is imported.
 _DB = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ.update(
-    DATABASE_URL=f"sqlite:///{_DB}",
+    # Set TEST_DATABASE_URL to run the suite against Postgres (use a throwaway database: tables are dropped).
+    DATABASE_URL=os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_DB}",
     APP_ENV="test",
     JWT_SECRET="test-secret-test-secret-test-secret-123",
     FIELD_ENCRYPTION_KEY="kQ5o0XvNnB7y1r1d7Q4o5dJzH2y8qk0m9pLwR3sT6uE=",
@@ -93,10 +94,22 @@ class FakeDojah:
         return {"selfie_verification": {"match": True, "confidence_value": 95}}
 
 
-@pytest.fixture(autouse=True)
-def fresh_db():
+@pytest.fixture(scope="session")
+def _schema():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(_schema):
+    if engine.dialect.name == "postgresql":
+        # One round trip instead of dropping and recreating every table.
+        tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"TRUNCATE {tables} CASCADE")
+    else:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
     rate_limiter.reset()
     yield
 
