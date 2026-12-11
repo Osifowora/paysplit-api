@@ -632,7 +632,7 @@
           "KYC"
         ],
         "summary": "Verify Identity",
-        "description": "Verify a BVN or NIN with Dojah. On success the user reaches tier 1 and a collection account is opened.",
+        "description": "Verify a BVN or NIN with the KYC provider (Prembly or Dojah). On success the user reaches tier 1 and a collection account is opened.",
         "operationId": "verify_identity_v1_kyc_identity_post",
         "requestBody": {
           "content": {

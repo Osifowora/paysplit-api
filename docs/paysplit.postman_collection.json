@@ -567,7 +567,7 @@
                 "identity"
               ]
             },
-            "description": "Verify a BVN or NIN with Dojah. On success the user reaches tier 1 and a collection account is opened.",
+            "description": "Verify a BVN or NIN with the KYC provider (Prembly or Dojah). On success the user reaches tier 1 and a collection account is opened.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"id_type\": \"bvn\",\n  \"id_number\": \"22222222222\"\n}"
