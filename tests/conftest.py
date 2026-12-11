@@ -57,6 +57,10 @@ class FakeHePaid:
         return {"items": self.wallets[reference].get("entries", []), "page": 1, "pageSize": 50}
 
     def credit_wallet(self, *, wallet_reference, reference, amount, narration, source_wallet_reference=None):
+        if source_wallet_reference is None and reference not in self.credits:  # a pay-in from the merchant balance
+            self.wallets.setdefault(wallet_reference, {}).setdefault("entries", []).append(
+                {"type": "Credit", "reference": reference, "amount": amount, "status": "Succeeded",
+                 "sender": {"accountName": "PaySplit test payroll"}})
         self.credits.setdefault(reference, {"id": str(uuid.uuid4()), "reference": reference, "amount": amount})
         return self.credits[reference]
 
