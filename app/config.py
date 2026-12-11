@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 30
     password_reset_minutes: int = 30
+    admin_session_minutes: int = 120
+    # Administrators created at start-up if missing: "email|argon2-hash;email2|hash2". Only a password hash is
+    # stored here; an entry with an empty hash gets no password and is set up with the forgot-password flow.
+    admin_bootstrap: str = ""
 
     hepaid_base_url: str = "https://hepaid-be-dev-14573850302.europe-west1.run.app/v1"
     hepaid_secret_key: str = ""

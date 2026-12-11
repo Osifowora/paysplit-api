@@ -36,28 +36,30 @@ def new_opaque_token() -> str:
     return secrets.token_urlsafe(48)
 
 
-def create_access_token(user_id: str, session_id: str) -> tuple[str, int]:
+def create_access_token(user_id: str, session_id: str, typ: str = "access",
+                        ttl: int | None = None) -> tuple[str, int]:
+    """typ "access" for customers, "admin" for administrators: each API accepts only its own type."""
     s = get_settings()
-    ttl = s.access_token_minutes * 60
+    ttl = ttl or s.access_token_minutes * 60
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "sid": session_id,
-        "typ": "access",
+        "typ": typ,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=ttl)).timestamp()),
     }
     return jwt.encode(payload, s.jwt_secret, algorithm="HS256"), ttl
 
 
-def decode_access_token(token: str) -> dict:
+def decode_access_token(token: str, typ: str = "access") -> dict:
     try:
         payload = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
     except jwt.ExpiredSignatureError:
         raise AppError(401, "token_expired", "Access token has expired")
     except jwt.PyJWTError:
         raise AppError(401, "invalid_token", "Access token is invalid")
-    if payload.get("typ") != "access":
+    if payload.get("typ") != typ:
         raise AppError(401, "invalid_token", "Access token is invalid")
     return payload
 
