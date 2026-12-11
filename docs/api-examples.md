@@ -4,7 +4,7 @@ The full flow from sign-up to a completed split. Amounts are **kobo** (NGN 1 = 1
 Errors always look like `{"error": {"code": "...", "message": "...", "details": ...}}`.
 
 ```bash
-export API=https://<your-deployment>.vercel.app   # or http://localhost:8000
+export API=https://paysplit-api-eight.vercel.app   # or http://localhost:8000
 ```
 
 ## 1. Sign up and sign in

@@ -4,7 +4,7 @@ PaySplit routes a user's incoming salary into savings and transfers to other peo
 user sets, automatically every pay cycle. This repository is the backend: a documented REST API and the
 engine behind it (identity verification, the split engine, the money ledger, scheduling and payments).
 
-- **Live API:** `https://<your-deployment>.vercel.app` (interactive docs at `/docs`, spec at `/openapi.json`)
+- **Live API:** https://paysplit-api-eight.vercel.app (interactive docs at [/docs](https://paysplit-api-eight.vercel.app/docs), spec at [/openapi.json](https://paysplit-api-eight.vercel.app/openapi.json))
 - **OpenAPI spec:** [docs/openapi.json](docs/openapi.json)
 - **Postman collection:** [docs/paysplit.postman_collection.json](docs/paysplit.postman_collection.json)
 - **curl walkthrough:** [docs/api-examples.md](docs/api-examples.md)
@@ -144,7 +144,8 @@ that the books balance.
 ## Deploy (Vercel + Neon)
 
 1. Create a free **Neon** Postgres database and copy its **pooled** connection string.
-2. Import this repo in **Vercel**. `vercel.json` routes every path to the FastAPI app in `api/index.py`.
+2. Import this repo in **Vercel** (or run `vercel deploy --prod`). Vercel detects the FastAPI `app` in
+   `app/main.py` and serves it as one Python function; no routing config is needed.
 3. Add the environment variables above in Vercel (Project → Settings → Environment Variables), with
    `APP_ENV=production`.
 4. Deploy, then open `https://<deployment>/docs`.
@@ -199,7 +200,6 @@ app/
     dojah.py         KYC client
     wallets.py       collection/savings wallet provisioning
     notify.py        notifications, email, audit
-api/index.py         Vercel entry point
 tests/               engine and end-to-end tests
 docs/                OpenAPI spec, Postman collection, curl examples, writeups
 ```

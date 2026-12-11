@@ -91,7 +91,7 @@ def build_postman(spec: dict) -> dict:
             tag = (op.get("tags") or ["Other"])[0]
             folders.setdefault(tag, []).append(_item(method.upper(), path, op))
     names = sorted(folders, key=lambda t: ORDER.index(t) if t in ORDER else 99)
-    variables = {"baseUrl": "http://localhost:8000", "email": "ada@example.com", "password": "Passw0rd123",
+    variables = {"baseUrl": "https://paysplit-api-eight.vercel.app", "email": "ada@example.com", "password": "Passw0rd123",
                  "accessToken": "", "refreshToken": "", "wallet_id": "", "beneficiary_id": "", "rule_id": "",
                  "cycle_id": "", "cronSecret": ""}
     return {

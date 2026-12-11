@@ -62,7 +62,7 @@ password reset, KYC results, completed splits and failed or reversed transfers. 
 
 ## Hosting and scheduling
 
-**Vercel (free Hobby plan)** hosts the API as a Python serverless function (`api/index.py`).
+**Vercel (free Hobby plan)** hosts the API as a Python serverless function (Vercel detects the FastAPI app in `app/main.py`).
 - Free HTTPS, deploys from GitHub on every push, and preview URLs.
 - Serverless shaped some decisions. Connections aren't pooled in the process (Neon pools them). Emails
   are sent inline. Any work cut short after a response is resumed by the scheduler, which is safe because
