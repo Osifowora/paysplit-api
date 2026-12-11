@@ -640,3 +640,114 @@ class BeneficiaryDetailOut(BeneficiaryOut):
     total_sent_kobo: int
     transfers: list[PayoutOut] = Field(description="Recent transfers, newest first; full list at "
                                                    "GET /v1/payouts?beneficiary_id=")
+
+
+# ---------------------------------------------------------------- admin
+
+class AdminLoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=128)
+
+
+class AdminTokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    session_id: str
+
+
+class AdminOut(ORM):
+    id: str
+    email: str
+    first_name: str | None
+    last_name: str | None
+    phone: str | None
+    created_at: datetime
+
+
+class AdminProfileIn(BaseModel):
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    phone: str | None = Field(default=None, pattern=r"^\+?\d{10,14}$")
+
+
+class AdminOverviewOut(BaseModel):
+    total_users: int
+    verified_users: int
+    unverified_users: int
+    eligible_for_test_pay_in: int
+    total_salary_received_kobo: int = Field(description="Confirmed salary receipts, excluding admin test pay-ins")
+    total_test_pay_ins_kobo: int = Field(description="Admin-initiated test pay-ins (kept separate)")
+    salary_receipts: int
+    split_executions: int
+
+
+class AdminUserRow(BaseModel):
+    id: str
+    email: str
+    full_name: str
+    country: str | None
+    email_verified: bool
+    verification_status: str = Field(description="The user's overall KYC status")
+    kyc_tier: int
+    salary_account_status: str | None
+    eligible_for_pay_in: bool
+    ineligible_reason: str | None
+    created_at: datetime
+
+
+class AdminSalaryTx(BaseModel):
+    id: str
+    user_id: str
+    user_email: str
+    amount_kobo: int
+    provider_reference: str
+    sender_name: str | None
+    is_test: bool
+    received_at: datetime
+    cycle_id: str | None
+    split_status: str = Field(description="unsplit | pending | successful | partially_completed | failed")
+
+
+class AdminRuleRow(RuleOut):
+    executions: int
+    last_result: str | None
+
+
+class AdminUserDetail(BaseModel):
+    user: AdminUserRow
+    phone: str | None
+    expected_salary_day: int | None
+    salary_account: WalletOut | None
+    wallets: list[WalletOut]
+    beneficiaries: list[BeneficiaryOut]
+    rules: list[AdminRuleRow]
+    salary_transactions: list[AdminSalaryTx]
+    executions: list[CycleOut]
+
+
+class PayInReviewOut(BaseModel):
+    user: AdminUserRow
+    salary_account: WalletOut | None
+    active_rules: list[RuleOut]
+    preview: PreviewOut | None = Field(description="Filled when amount_kobo is given")
+
+
+class AdminPayInIn(BaseModel):
+    user_id: str
+    amount_kobo: int = Field(gt=0, le=100_000_000_00)
+
+
+class AdminRunOut(BaseModel):
+    id: str
+    admin_email: str
+    user_id: str
+    user_email: str
+    amount_kobo: int = Field(description="Submitted")
+    confirmed_kobo: int = Field(description="Confirmed by the provider (0 until then)")
+    reference: str
+    status: str = Field(description="submitted | confirmed | failed: the pay-in. The split has its own status")
+    error: str | None
+    created_at: datetime
+    split: CycleDetailOut | None = Field(description="Each rule's requested and allocated amount, destination, "
+                                                     "status or skip reason, and the remaining salary")
