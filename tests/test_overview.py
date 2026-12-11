@@ -15,7 +15,9 @@ def test_dashboard_shows_balances_next_split_and_activity(client, hepaid):
     assert d["verification"]["verification_status"] == "approved" and d["verification"]["tier"] == 2
     assert d["verification"]["used_today_kobo"] == 210_000 * NGN  # tithe + mum + bro reserved today
     assert d["collection_account"]["account_number"]
-    assert d["next_split"]["mode"] == "on_credit_and_pay_day" and d["next_split"]["next_date"].endswith("-25")
+    ns = d["next_split"]
+    assert ns["automatic"] and ns["expected_salary_date"].endswith("-25") and ns["salary_status"] == "received"
+    assert ns["unsplit_income_kobo"] == 0 and ns["run_now_available"] is False
     assert d["next_split"]["active_rules"] == 4 and d["last_cycle"]["base_kobo"] == 600_000 * NGN
     assert len(d["recent_activity"]) == 5 and d["unread_notifications"] > 0
     by = {a["account"]: a["balance_kobo"] for a in d["balances"]["accounts"]}

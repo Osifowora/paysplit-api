@@ -41,6 +41,9 @@ def setup_rules(client, h):
     for rule in rules:
         r = client.post("/v1/rules", json=rule, headers=h)
         assert r.status_code == 201, r.text
+        assert r.json()["status"] == "draft"
+        r = client.post(f"/v1/rules/{r.json()['id']}/activate", headers=h)
+        assert r.status_code == 200 and r.json()["status"] == "active", r.text
     return savings
 
 
@@ -91,7 +94,7 @@ def test_full_flow_split_transfer_outcomes_and_reconciliation(client, hepaid, em
         assert send_webhook(client, f"transfer.{status.lower()}", t).status_code == 200
 
     cycle = client.get(f"/v1/cycles/{cycle['id']}", headers=h).json()
-    assert cycle["status"] == "partially_failed"
+    assert cycle["status"] == "partially_completed"
     bal = {a["account"]: a["balance_kobo"] for a in client.get("/v1/balances", headers=h).json()["accounts"]}
     fees = 2 * hepaid.fee  # the failed transfer's fee came back
     assert bal["collection"] == 190_000 * NGN + 50_000 * NGN - fees
@@ -131,14 +134,25 @@ def test_webhooks_are_idempotent_and_never_double_split(client, hepaid):
     assert client.get("/v1/cycles", headers=h).json()["total"] == 1
     assert hepaid.transfer_calls == 3
 
-    # A second credit in the same month is not auto-split again (one cycle per period)...
+    # A second confirmed salary is split on its own; the first is never split again
     credit(client, h, 100_000 * NGN, "va-2")
-    assert client.get("/v1/cycles", headers=h).json()["total"] == 1
-    # ...but can be split manually, and the manual run is idempotent on its key
+    cycles = client.get("/v1/cycles", headers=h).json()
+    assert cycles["total"] == 2 and cycles["items"][0]["base_kobo"] == 100_000 * NGN
+    r = client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0000"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "nothing_to_split"
+
+    # With automatic splitting off, Run Now splits it, idempotently on its key
+    client.put("/v1/me/pay-schedule", json={"auto_split_on_credit": False}, headers=h)
+    credit(client, h, 100_000 * NGN, "va-3")
+    assert client.get("/v1/cycles", headers=h).json()["total"] == 2
+    review = client.get("/v1/cycles/preview", headers=h).json()
+    assert review["source"] == "unsplit_income" and review["base_kobo"] == 100_000 * NGN
     r1 = client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0001"})
     r2 = client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0001"})
     assert r1.status_code == 200 and r1.json()["id"] == r2.json()["id"]
-    assert r1.json()["base_kobo"] == 100_000 * NGN
+    assert r1.json()["base_kobo"] == 100_000 * NGN and r1.json()["trigger"] == "manual"
+    assert [(p["rule_name"], p["status"]) for p in r1.json()["payouts"]] == [
+        (line["rule_name"], "pending" if line["status"] == "allocated" else "skipped") for line in review["lines"]]
     # nothing left to split
     r3 = client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0002"})
     assert r3.status_code == 409 and r3.json()["error"]["code"] == "nothing_to_split"
@@ -260,12 +274,16 @@ def test_rules_cannot_exceed_income(client):
     ben = client.post("/v1/beneficiaries", json={"label": "Mum", "bank_code": "058", "account_number": "0123456789"},
                       headers=h).json()
     client.put("/v1/me/pay-schedule", json={"expected_income_kobo": 100_000, "auto_split_on_credit": True}, headers=h)
-    r = client.post("/v1/rules", json={"name": "Too much", "kind": "fixed", "amount_kobo": 200_000,
+    r = client.post("/v1/rules", json={"name": "Too much", "kind": "fixed", "amount_kobo": 200_000, "priority": 1,
                                        "destination_type": "beneficiary", "beneficiary_id": ben["id"]}, headers=h)
-    assert r.status_code == 422 and r.json()["error"]["code"] == "rules_exceed_income"
-    r = client.post("/v1/rules", json={"name": "Bad", "kind": "percentage", "basis_points": 20_000,
-                                       "destination_type": "beneficiary", "beneficiary_id": ben["id"]}, headers=h)
-    assert r.status_code == 422
+    assert r.status_code == 201  # a draft can be saved...
+    r = client.post(f"/v1/rules/{r.json()['id']}/activate", headers=h)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "rules_exceed_income"  # ...but not activated
+    for bad in ({"kind": "percentage", "basis_points": 20_000, "priority": 1},
+                {"kind": "fixed", "amount_kobo": 100, "priority": 11}):
+        r = client.post("/v1/rules", json={"name": "Bad", "destination_type": "beneficiary",
+                                           "beneficiary_id": ben["id"], **bad}, headers=h)
+        assert r.status_code == 422
 
 
 def test_root_redirects_to_docs(client):
