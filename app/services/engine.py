@@ -20,10 +20,10 @@ from sqlalchemy.orm import Session
 
 from app.config import LAGOS_TZ, get_settings
 from app.errors import AppError
-from app.models import Beneficiary, PayCycle, PayIn, Payout, SplitRule, User, Wallet, utcnow
+from app.models import Beneficiary, Notification, PayCycle, PayIn, Payout, SplitRule, User, Wallet, utcnow
 from app.services import ledger
 from app.providers.base import BankRecipient, IncomingCredit, PaymentProvider, ProviderError, TransferResult
-from app.services.notify import naira, notify
+from app.services.notify import naira, notify, receipt_number
 from app.services.split_engine import RuleInput, plan_split
 from app.services.wallets import get_collection_wallet
 
@@ -208,6 +208,13 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
 
     cycle.allocated_kobo = allocated
     cycle.remainder_kobo = base - allocated
+    short = [a for a in plan.allocations if a.reason == "insufficient_funds"]
+    if short:
+        names = ", ".join(f"{by_id[a.rule_id].name} ({naira(a.requested_kobo)})" for a in short)
+        notify(db, user, "split.insufficient_funds", "Not enough income for every rule",
+               f"This split had {naira(base)} to share. These rules were skipped because the money ran out: "
+               f"{names}. Rules are paid in priority order; adjust them or the amounts if this keeps happening.",
+               {"cycle_id": cycle.id})
     db.commit()
 
     for payout in pending:
@@ -266,6 +273,11 @@ def dispatch_payout(db: Session, payments: PaymentProvider, payout: Payout) -> N
                                              collection_wallet.provider_reference, target.provider_reference)
     except ProviderError as e:
         if e.retryable:
+            if payout.status != "retrying":  # tell the user once, not on every attempt
+                notify(db, db.get(User, payout.user_id), "transfer.retrying", "A transfer is being retried",
+                       f"{naira(payout.amount_kobo)} to {payout.rule_name} hit a temporary problem at the bank "
+                       f"network. PaySplit will retry it automatically; it cannot be paid twice.",
+                       {"payout_id": payout.id})
             payout.status = "retrying"
             payout.failure_reason = f"will retry: {e.code}"[:300]
             db.commit()
@@ -317,6 +329,13 @@ def _settle(db: Session, payout: Payout) -> None:
     payout.status = "success"
     payout.failure_reason = None
     payout.completed_at = utcnow()
+    r = payout.recipient or {}
+    to = (f"{r.get('account_name')} · {r.get('bank_name') or r.get('bank_code')} ·····{str(r.get('account_number'))[-4:]}"
+          if payout.destination_type == "beneficiary" else f"your {r.get('wallet_name', 'savings')} wallet")
+    notify(db, db.get(User, payout.user_id), "payout.receipt", f"Receipt {receipt_number(payout.id)}",
+           f"Receipt {receipt_number(payout.id)}\nRule: {payout.rule_name}\nAmount: {naira(payout.amount_kobo)}\n"
+           f"Fee: {naira(payout.fee_kobo)}\nTo: {to}\nReference: {payout.reference}\n"
+           f"Completed: {utcnow().astimezone(LAGOS_TZ):%d %b %Y %H:%M} (Lagos)", {"payout_id": payout.id})
 
 
 def fail_payout(db: Session, payout: Payout, reason: str, commit: bool = True) -> None:
@@ -379,7 +398,7 @@ def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None =
     """Called by the cron endpoint: due pay-day cycles, retries and status polling."""
     now = now or lagos_now()
     report = {"credits_found": 0, "cycles_started": 0, "cycles_skipped": 0, "payouts_retried": 0,
-              "payouts_polled": 0, "errors": []}
+              "payouts_polled": 0, "notices_sent": 0, "errors": []}
 
     if not payments.webhooks_enabled:
         for wallet in db.scalars(select(Wallet).where(Wallet.kind == "collection",
@@ -414,6 +433,8 @@ def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None =
             report["cycles_skipped"] += 1
             report["errors"].append({"user_id": user.id, "code": e.code})
 
+    report["notices_sent"] = send_scheduled_notices(db, now)
+
     # Not yet accepted by the provider (temporary error, or the process stopped mid-send): send again.
     cutoff = utcnow() - timedelta(seconds=30)
     resend = db.scalars(select(Payout).where(
@@ -436,3 +457,60 @@ def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None =
         except ProviderError as e:
             report["errors"].append({"payout_id": payout.id, "code": e.code})
     return report
+
+
+# ---------------------------------------------------------------- scheduled notices
+
+
+def _already_sent(db: Session, user_id: str, kind: str, key: str, value: str) -> bool:
+    """Was this notice (e.g. the reminder for pay date 2026-12-25) already sent? Checks recent ones only."""
+    recent = utcnow() - timedelta(days=62)
+    rows = db.scalars(select(Notification.data).where(
+        Notification.user_id == user_id, Notification.kind == kind, Notification.created_at >= recent)).all()
+    return any((d or {}).get(key) == value for d in rows)
+
+
+def send_scheduled_notices(db: Session, now: datetime) -> int:
+    """Upcoming-split reminders (the day before pay day) and last month's summary (from the 1st).
+    The job runs often, so each notice is sent at most once per day / month."""
+    now = now.astimezone(LAGOS_TZ)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month_start = today.replace(day=1)
+    sent = 0
+
+    tomorrow = today + timedelta(days=1)
+    pay_date = f"{tomorrow:%Y-%m-%d}"
+    for user in db.scalars(select(User).where(User.pay_day == tomorrow.day, User.kyc_tier >= 1)).all():
+        if _already_sent(db, user.id, "split.upcoming", "pay_date", pay_date):
+            continue
+        rules = db.scalar(select(func.count(SplitRule.id)).where(
+            SplitRule.user_id == user.id, SplitRule.active.is_(True), SplitRule.deleted_at.is_(None)))
+        notify(db, user, "split.upcoming", "Your split runs tomorrow",
+               f"Tomorrow is your pay day. PaySplit will split the income in your collection account across "
+               f"{rules} active rule(s). Review them now if anything has changed.", {"pay_date": pay_date})
+        sent += 1
+
+    prev_start = (month_start - timedelta(days=1)).replace(day=1)
+    since, until = prev_start.astimezone(timezone.utc), month_start.astimezone(timezone.utc)
+    for user in db.scalars(select(User).join(PayCycle, PayCycle.user_id == User.id).where(
+            PayCycle.created_at >= since, PayCycle.created_at < until).distinct()).all():
+        if _already_sent(db, user.id, "split.monthly_summary", "month", f"{prev_start:%Y-%m}"):
+            continue
+        cycles = db.scalars(select(PayCycle).where(PayCycle.user_id == user.id, PayCycle.created_at >= since,
+                                                   PayCycle.created_at < until)).all()
+        payouts = [p for c in cycles for p in c.payouts]
+        income = sum(c.base_kobo for c in cycles)
+        paid = sum(p.amount_kobo for p in payouts if p.status == "success" and p.destination_type == "beneficiary")
+        saved = sum(p.amount_kobo for p in payouts if p.status == "success" and p.destination_type == "wallet")
+        fees = sum(p.fee_kobo for p in payouts if p.status == "success")
+        failed = sum(1 for p in payouts if p.status in ("failed", "reversed"))
+        skipped = sum(1 for p in payouts if p.status == "skipped")
+        notify(db, user, "split.monthly_summary", f"Your {prev_start:%B %Y} summary",
+               f"{prev_start:%B %Y} at a glance:\nIncome split: {naira(income)} in {len(cycles)} cycle(s)\n"
+               f"Sent to people: {naira(paid)}\nSaved: {naira(saved)}\nFees: {naira(fees)}\n"
+               f"Failed transfers: {failed}\nSkipped rules: {skipped}\n"
+               f"Download the full statement from GET /v1/statements.",
+               {"month": f"{prev_start:%Y-%m}"})
+        sent += 1
+    db.commit()
+    return sent
