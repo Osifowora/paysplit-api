@@ -61,6 +61,8 @@ MIGRATIONS = [
     "UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL "
     "AND created_at < '2026-12-11 04:00:00'",
     "UPDATE users SET country = 'NG' WHERE country IS NULL AND created_at < '2026-12-11 04:00:00'",
+    "UPDATE wallets SET category = 'savings' WHERE category IS NULL AND kind = 'savings'",
+    "UPDATE beneficiaries SET category = 'other' WHERE category IS NULL",
     ("UPDATE users SET first_name = split_part(full_name, ' ', 1), "
      "last_name = NULLIF(regexp_replace(full_name, '^\\S+\\s*', ''), '') WHERE first_name IS NULL", "postgresql"),
 ]

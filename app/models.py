@@ -140,7 +140,9 @@ class Wallet(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(100))
-    target_kobo: Mapped[int | None] = mapped_column(BigInteger)
+    category: Mapped[str | None] = mapped_column(String(16))  # savings | emergency | rent | bills | ...
+    description: Mapped[str | None] = mapped_column(String(300))
+    target_kobo: Mapped[int | None] = mapped_column(BigInteger)  # informational: never locks funds
     provider_reference: Mapped[str] = mapped_column(String(100), unique=True)
     provider_id: Mapped[str | None] = mapped_column(String(64))
     provider_status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | active | failed
@@ -159,6 +161,8 @@ class Beneficiary(Base):
     id: Mapped[str] = _id()
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     label: Mapped[str] = mapped_column(String(100))
+    category: Mapped[str | None] = mapped_column(String(16))  # family | personal | rent | utilities | ...
+    narration: Mapped[str | None] = mapped_column(String(60))  # sent with every transfer
     bank_code: Mapped[str] = mapped_column(String(10))
     bank_name: Mapped[str | None] = mapped_column(String(100))
     account_number: Mapped[str] = mapped_column(String(10))
@@ -166,6 +170,27 @@ class Beneficiary(Base):
     name_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _created()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WalletMovement(Base):
+    """Money moved from a wallet back to the user's own salary (collection) account. An internal movement,
+    not a beneficiary transfer. The ledger moves only once the provider confirms it."""
+
+    __tablename__ = "wallet_movements"
+    __table_args__ = (UniqueConstraint("user_id", "idempotency_key", name="uq_movement_user_key"),)
+
+    id: Mapped[str] = _id()
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    wallet_id: Mapped[str] = mapped_column(ForeignKey("wallets.id"), index=True)
+    amount_kobo: Mapped[int] = mapped_column(BigInteger)
+    fee_kobo: Mapped[int] = mapped_column(BigInteger, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | success | failed
+    reference: Mapped[str] = mapped_column(String(100), unique=True)  # also the provider's idempotency key
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    failure_reason: Mapped[str | None] = mapped_column(String(300))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SplitRule(Base):
