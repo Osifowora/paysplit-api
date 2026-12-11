@@ -40,6 +40,7 @@ from app.schemas import (
     NotificationOut,
     PayInOut,
     PayoutOut,
+    PeriodSummary,
     RuleOut,
     SessionOut,
     UserOut,
@@ -77,13 +78,33 @@ def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_
     last = db.scalar(select(PayCycle).where(PayCycle.user_id == user.id).order_by(PayCycle.created_at.desc()))
     unread = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id,
                                                                  Notification.read_at.is_(None)))
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    since = month_start.astimezone(timezone.utc)
+    received = int(db.scalar(select(func.coalesce(func.sum(PayIn.amount_kobo), 0))
+                             .where(PayIn.user_id == user.id, PayIn.received_at >= since)))
+    month_payouts = db.scalars(select(Payout).where(Payout.user_id == user.id, Payout.created_at >= since)).all()
+
+    def delivered(kind):
+        return sum(p.amount_kobo for p in month_payouts if p.status == "success" and p.destination_type == kind)
+
+    wallets = [_wallet_out(db, w) for w in db.scalars(select(Wallet).where(
+        Wallet.user_id == user.id, Wallet.kind == "savings", Wallet.archived_at.is_(None)).order_by(Wallet.created_at))]
+    balances = balances_for(db, user.id)
     out = DashboardOut(
+        this_month=PeriodSummary(
+            label=f"{month_start:%B %Y} (Lagos)", from_date=month_start.date(), salary_received_kobo=received,
+            allocated_kobo=delivered("wallet") + delivered("beneficiary"), to_wallets_kobo=delivered("wallet"),
+            to_beneficiaries_kobo=delivered("beneficiary"),
+            pending_kobo=sum(p.amount_kobo for p in month_payouts if p.status in ("pending", "retrying"))),
+        salary_remaining_kobo=ledger.balance(db, ledger.collection_account(db, user.id)) if col else 0,
+        total_wallet_balance_kobo=sum(w.balance_kobo for w in wallets),
+        wallets=wallets,
         onboarding=onboarding_for(db, user),
         verification=DashboardVerification(
             verification_status=kyc.verification_status, liveness_status=kyc.liveness_status, tier=kyc.tier,
             daily_payout_limit_kobo=kyc.daily_payout_limit_kobo, used_today_kobo=payouts_used_today(db, user.id),
             next_step=kyc.next_step),
-        balances=balances_for(db, user.id),
+        balances=balances,
         collection_account=CollectionDetails(bank_name=col.bank_name, account_number=col.account_number,
                                              account_name=col.account_name, status=col.provider_status) if col else None,
         next_split=NextSplitOut(
