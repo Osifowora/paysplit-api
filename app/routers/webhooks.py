@@ -1,5 +1,4 @@
 import hmac
-import json
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
@@ -9,17 +8,18 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal, get_db
-from app.errors import AppError
+from app.errors import AppError, not_found
 from app.models import Payout, User, Wallet, WebhookEvent, utcnow
+from app.providers.base import PaymentProvider, ProviderEvent
+from app.providers.registry import payment_provider
 from app.services.engine import (
-    apply_provider_state,
+    apply_transfer_result,
     lagos_now,
     period_key_for,
     record_payin,
     run_cycle,
     run_scheduled,
 )
-from app.services.hepaid import get_hepaid, verify_webhook_signature
 
 log = logging.getLogger("paysplit.webhooks")
 router = APIRouter(tags=["Webhooks & jobs"])
@@ -31,7 +31,7 @@ def _auto_split(user_id: str) -> None:
     try:
         user = db.get(User, user_id)
         if user and user.auto_split_on_credit:
-            run_cycle(db, get_hepaid(), user, "credit", period_key_for(lagos_now()))
+            run_cycle(db, payment_provider(), user, "credit", period_key_for(lagos_now()))
     except AppError as e:
         log.info("Auto split for %s not run: %s", user_id, e.code)
     except Exception:
@@ -40,37 +40,39 @@ def _auto_split(user_id: str) -> None:
         db.close()
 
 
-@router.post("/v1/webhooks/hepaid", include_in_schema=True)
-async def hepaid_webhook(request: Request, background: BackgroundTasks,
-                         signature: str | None = Header(None, alias="HePaid-Signature"),
-                         db: Session = Depends(get_db)):
-    """Receives HePaid events. Verifies the HMAC signature, ignores duplicates (same event id),
-    and answers fast; splits run in the background."""
+@router.post("/v1/webhooks/{provider}")
+async def provider_webhook(provider: str, request: Request, background: BackgroundTasks,
+                           db: Session = Depends(get_db)):
+    """Receives payment-provider events (`/v1/webhooks/hepaid`). The adapter verifies the signature
+    and normalises the event; duplicates (same event id) are ignored, and splits run in the background."""
+    payments = payment_provider()
+    if provider != payments.name:
+        raise not_found("Webhook endpoint")
     raw = await request.body()
-    if not verify_webhook_signature(raw, signature, get_settings().hepaid_webhook_secret):
+    if not payments.verify_webhook(raw, request.headers):
         raise AppError(401, "invalid_signature", "Webhook signature is invalid")
-    event = json.loads(raw)
-    event_id, etype, data = str(event.get("id")), event.get("type", ""), event.get("data") or {}
+    event = payments.parse_webhook(raw)
 
-    record = WebhookEvent(provider="hepaid", event_id=event_id, event_type=etype, payload=event)
+    record = WebhookEvent(provider=payments.name, event_id=event.event_id, event_type=event.raw_type,
+                          payload=event.payload)
     db.add(record)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        record = db.scalar(select(WebhookEvent).where(WebhookEvent.event_id == event_id))
+        record = db.scalar(select(WebhookEvent).where(WebhookEvent.event_id == event.event_id))
         if record and record.processed_at:
             return {"received": True, "duplicate": True}
 
     try:
-        split_for = _process(db, etype, data)
+        split_for = _process(db, event)
         record.processed_at = utcnow()
         record.error = None
         db.commit()
     except Exception as e:
         db.rollback()
-        log.exception("Webhook %s (%s) failed", event_id, etype)
-        record = db.scalar(select(WebhookEvent).where(WebhookEvent.event_id == event_id))
+        log.exception("Webhook %s (%s) failed", event.event_id, event.raw_type)
+        record = db.scalar(select(WebhookEvent).where(WebhookEvent.event_id == event.event_id))
         record.error = str(e)[:500]
         db.commit()
         raise AppError(500, "webhook_failed", "Event could not be processed; it will be retried")
@@ -79,23 +81,21 @@ async def hepaid_webhook(request: Request, background: BackgroundTasks,
     return {"received": True}
 
 
-def _process(db: Session, etype: str, data: dict) -> str | None:
-    """Apply one event. Returns a user id when a split should be attempted."""
-    if etype in ("wallet.credited", "virtual_account.credited"):
-        holder = data.get("wallet") or data.get("virtualAccount") or {}
-        txn = data.get("transaction") or {}
-        wallet = db.scalar(select(Wallet).where(Wallet.provider_reference == holder.get("reference")))
+def _process(db: Session, event: ProviderEvent) -> str | None:
+    """Apply one normalised event. Returns a user id when a split should be attempted."""
+    if event.kind == "credit":
+        wallet = db.scalar(select(Wallet).where(Wallet.provider_reference == event.account_reference))
         if wallet is None or wallet.kind != "collection":
-            return None  # savings wallet credits are our own transfers, already in the ledger
-        payin = record_payin(db, wallet, txn)
+            return None  # savings credits are our own transfers, already in the ledger
+        payin = record_payin(db, wallet, event.credit)
         db.commit()
         return wallet.user_id if payin else None
-    if etype in ("transfer.succeeded", "transfer.failed", "transfer.reversed"):
-        payout = db.scalar(select(Payout).where(Payout.reference == data.get("reference")))
-        if payout is not None:
-            apply_provider_state(db, payout, data)
+    if event.kind == "transfer":
+        payout = db.scalar(select(Payout).where(Payout.reference == event.transfer.reference))
+        if payout is not None:  # the sandbox is shared: other apps' transfers are ignored
+            apply_transfer_result(db, payout, event.transfer)
         return None
-    log.info("Ignoring HePaid event %s", etype)
+    log.info("Ignoring %s event %s", event.raw_type, event.event_id)
     return None
 
 
@@ -110,4 +110,4 @@ def cron(x_cron_secret: str | None = Header(None, alias="X-Cron-Secret"),
     given = x_cron_secret or (authorization[7:] if authorization and authorization.startswith("Bearer ") else None)
     if not expected or not given or not hmac.compare_digest(expected, given):
         raise AppError(401, "unauthorized", "Invalid cron secret")
-    return run_scheduled(db, get_hepaid())
+    return run_scheduled(db, payment_provider())

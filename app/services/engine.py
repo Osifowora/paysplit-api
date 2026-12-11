@@ -1,12 +1,15 @@
-"""Pay-ins, pay cycles and payouts: where the split engine meets the ledger and HePaid.
+"""Pay-ins, pay cycles and payouts: where the split engine meets the ledger and the payment port.
+
+The engine knows providers only through app.providers.base (PaymentProvider and its normalised
+records), never a vendor client. Payout statuses: pending | retrying | success | failed | reversed | skipped.
 
 Safety properties:
 - One automatic cycle per user per month: UNIQUE(user_id, period_key).
 - A pay-in is split at most once: it is claimed (cycle_id set) under a row lock.
-- Each payout has a deterministic reference `ps.<cycle>.<rule>` that is also its
-  HePaid idempotency key, so a retry can never create a second transfer.
-- Unknown outcomes (timeouts, 5xx) leave the payout `pending` to be retried
-  with the same key; only definite answers move money in the ledger.
+- Each payout has a deterministic reference `ps.<cycle>.<rule>` that is also the provider's
+  idempotency key, so a retry can never create a second transfer.
+- Unknown outcomes (timeouts, 5xx) mark the payout `retrying`; it is sent again with the same
+  key. Only definite answers move money in the ledger.
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -19,14 +22,15 @@ from app.config import LAGOS_TZ, get_settings
 from app.errors import AppError
 from app.models import Beneficiary, PayCycle, PayIn, Payout, SplitRule, User, Wallet, utcnow
 from app.services import ledger
-from app.services.hepaid import HePaidClient, HePaidError
+from app.providers.base import BankRecipient, IncomingCredit, PaymentProvider, ProviderError, TransferResult
 from app.services.notify import naira, notify
 from app.services.split_engine import RuleInput, plan_split
 from app.services.wallets import get_collection_wallet
 
 log = logging.getLogger("paysplit.engine")
 
-ACTIVE_PAYOUT_STATES = ("pending", "processing", "succeeded")
+ACTIVE_PAYOUT_STATES = ("pending", "retrying", "success")  # count towards daily limits
+IN_FLIGHT = ("pending", "retrying")
 
 
 def _aware(dt: datetime) -> datetime:
@@ -49,31 +53,25 @@ def tier_daily_limit(tier: int) -> int:
 # ---------------------------------------------------------------- pay-ins
 
 
-def record_payin(db: Session, wallet: Wallet, txn: dict) -> PayIn | None:
-    """Record a credit to a collection wallet. Returns None for duplicates/non-final credits."""
-    ref = txn.get("reference") or txn.get("id")
-    if not ref or (txn.get("status") and txn.get("status") != "Succeeded"):
+def record_payin(db: Session, wallet: Wallet, credit: IncomingCredit) -> PayIn | None:
+    """Record a credit to a collection account once. Returns None if it was already recorded."""
+    if credit.amount_kobo <= 0 or db.scalar(select(PayIn).where(PayIn.provider_reference == credit.reference)):
         return None
-    if db.scalar(select(PayIn).where(PayIn.provider_reference == ref)):
-        return None
-    amount = int(txn.get("amountPaid") or txn.get("amount") or 0)
-    if amount <= 0:
-        return None
-    sender = txn.get("sender") or {}
+    amount = credit.amount_kobo
     payin = PayIn(
         user_id=wallet.user_id,
         wallet_id=wallet.id,
-        provider_reference=ref,
+        provider_reference=credit.reference,
         amount_kobo=amount,
-        sender_name=sender.get("accountName"),
-        sender_account=sender.get("accountNumber"),
-        sender_bank_code=sender.get("bankCode"),
+        sender_name=credit.sender_name,
+        sender_account=credit.sender_account,
+        sender_bank_code=credit.sender_bank_code,
     )
     db.add(payin)
     db.flush()
     ledger.post_entry(
         db,
-        reference=f"payin:{ref}",
+        reference=f"payin:{credit.reference}",
         kind="pay_in",
         description=f"Income received from {payin.sender_name or 'bank transfer'}",
         lines=[(ledger.system_account(db, "external"), -amount), (ledger.collection_account(db, wallet.user_id), amount)],
@@ -86,38 +84,19 @@ def record_payin(db: Session, wallet: Wallet, txn: dict) -> PayIn | None:
     return payin
 
 
-INCOME_TYPES = ("TopUp", "Credit")
-
-
-def sync_collection_credits(db: Session, hepaid: HePaidClient, wallet: Wallet) -> list[PayIn]:
-    """Polling fallback for when HePaid webhooks are not configured: read the wallet statement and
-    record top-ups we have not seen. Only used when no webhook secret is set, so the two paths never
-    both record the same credit."""
-    data = hepaid.list_wallet_transactions(wallet.provider_reference) or {}
-    new = []
-    for item in data.get("items") or []:
-        # TopUp = bank transfer into the account number; Credit = wallet credit from an employer's
-        # HePaid balance. Our own movements use "ps." references and are never income.
-        ref = str(item.get("reference") or item.get("id") or "")
-        if item.get("type") not in INCOME_TYPES or int(item.get("amount") or 0) <= 0 or ref.startswith("ps."):
-            continue
-        payin = record_payin(db, wallet, {"reference": item.get("reference") or item.get("id"),
-                                          "status": "Succeeded", "amount": int(item["amount"]),
-                                          "sender": item.get("sender") or {}})
-        if payin:
-            new.append(payin)
+def sync_collection_credits(db: Session, payments: PaymentProvider, wallet: Wallet) -> list[PayIn]:
+    """Polling fallback for when webhooks are not configured: read the account's credits and record the
+    ones we have not seen. Only used when webhooks are off, so the two paths never both record a credit."""
+    new = [p for p in (record_payin(db, wallet, c) for c in payments.list_incoming_credits(wallet.provider_reference))
+           if p]
     db.commit()
     return new
-
-
-def webhooks_configured() -> bool:
-    return bool(get_settings().hepaid_webhook_secret)
 
 
 # ---------------------------------------------------------------- cycles
 
 
-def run_cycle(db: Session, hepaid: HePaidClient, user: User, trigger: str, period_key: str) -> PayCycle:
+def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, period_key: str) -> PayCycle:
     """Split all unsplit income for this user. Idempotent per (user, period_key)."""
     if user.kyc_tier < 1:
         raise AppError(403, "kyc_required", "Disbursement is blocked until your identity is verified")
@@ -204,7 +183,7 @@ def run_cycle(db: Session, hepaid: HePaidClient, user: User, trigger: str, perio
                         used_today += alloc.amount_kobo
         else:
             w = db.get(Wallet, rule.wallet_id) if rule.wallet_id else None
-            if w is None or w.archived_at is not None or w.provider_status != "Active":
+            if w is None or w.archived_at is not None or w.provider_status != "active":
                 status, reason = "skipped", "destination_unavailable"
             else:
                 recipient = {"wallet_name": w.name, "wallet_reference": w.provider_reference}
@@ -232,7 +211,7 @@ def run_cycle(db: Session, hepaid: HePaidClient, user: User, trigger: str, perio
     db.commit()
 
     for payout in pending:
-        dispatch_payout(db, hepaid, payout)
+        dispatch_payout(db, payments, payout)
     refresh_cycle(db, cycle)
     return cycle
 
@@ -240,9 +219,9 @@ def run_cycle(db: Session, hepaid: HePaidClient, user: User, trigger: str, perio
 def refresh_cycle(db: Session, cycle: PayCycle) -> None:
     db.refresh(cycle)
     states = [p.status for p in cycle.payouts if p.status != "skipped"]
-    if any(s in ("pending", "processing") for s in states):
+    if any(s in IN_FLIGHT for s in states):
         new = "processing"
-    elif not states or all(s == "succeeded" for s in states):
+    elif not states or all(s == "success" for s in states):
         new = "completed"
     elif all(s in ("failed", "reversed") for s in states):
         new = "failed"
@@ -253,7 +232,7 @@ def refresh_cycle(db: Session, cycle: PayCycle) -> None:
     if first_finish:
         cycle.completed_at = utcnow()
         user = db.get(User, cycle.user_id)
-        sent = sum(p.amount_kobo for p in cycle.payouts if p.status == "succeeded")
+        sent = sum(p.amount_kobo for p in cycle.payouts if p.status == "success")
         notify(db, user, "split.completed" if new == "completed" else "split.finished_with_issues",
                "Your split is done" if new == "completed" else "Your split finished with issues",
                f"PaySplit split {naira(cycle.base_kobo)}: {naira(sent)} delivered, "
@@ -265,8 +244,9 @@ def refresh_cycle(db: Session, cycle: PayCycle) -> None:
 # ---------------------------------------------------------------- payouts
 
 
-def dispatch_payout(db: Session, hepaid: HePaidClient, payout: Payout) -> None:
-    if payout.status != "pending":
+def dispatch_payout(db: Session, payments: PaymentProvider, payout: Payout) -> None:
+    """Send (or re-send, with the same reference) one payout."""
+    if payout.status not in IN_FLIGHT:
         return
     collection_wallet = get_collection_wallet(db, payout.user_id)
     payout.attempts += 1
@@ -275,71 +255,56 @@ def dispatch_payout(db: Session, hepaid: HePaidClient, payout: Payout) -> None:
     try:
         if payout.destination_type == "beneficiary":
             r = payout.recipient or {}
-            data = hepaid.create_transfer(
-                reference=payout.reference, amount=payout.amount_kobo, narration=narration,
-                bank_code=r["bank_code"], account_number=r["account_number"], account_name=r["account_name"],
-                bank_name=r.get("bank_name"), source_wallet=collection_wallet.provider_reference,
+            result = payments.transfer(
+                payout.reference, payout.amount_kobo, narration,
+                BankRecipient(r["bank_code"], r["account_number"], r["account_name"], r.get("bank_name")),
+                collection_wallet.provider_reference,
             )
         else:
             target = db.get(Wallet, payout.wallet_id)
-            data = hepaid.credit_wallet(
-                wallet_reference=target.provider_reference, reference=payout.reference,
-                amount=payout.amount_kobo, narration=narration,
-                source_wallet_reference=collection_wallet.provider_reference,
-            )
-            data = {**(data or {}), "status": "Succeeded"}  # wallet credits settle in the request
-    except HePaidError as e:
+            result = payments.move_to_wallet(payout.reference, payout.amount_kobo, narration,
+                                             collection_wallet.provider_reference, target.provider_reference)
+    except ProviderError as e:
         if e.retryable:
+            payout.status = "retrying"
             payout.failure_reason = f"will retry: {e.code}"[:300]
             db.commit()
-            log.warning("Payout %s retryable error %s", payout.id, e)
+            log.warning("Payout %s retryable error %s", payout.id, e.code)
+            refresh_cycle(db, payout.cycle)
             return
-        if e.code == "duplicate_reference":
-            # Already created at HePaid under this reference: read its real state.
-            if payout.destination_type == "beneficiary":
-                try:
-                    data = hepaid.get_transfer(payout.reference)
-                except HePaidError as e2:
-                    payout.failure_reason = f"lookup failed: {e2.code}"[:300]
-                    db.commit()
-                    return
-            else:
-                data = {"status": "Succeeded"}
-        else:
-            fail_payout(db, payout, f"{e.code}: {e.message}")
-            return
-    apply_provider_state(db, payout, data or {})
+        fail_payout(db, payout, f"{e.code}: {e.message}")
+        return
+    apply_transfer_result(db, payout, result)
 
 
-def apply_provider_state(db: Session, payout: Payout, data: dict) -> None:
-    """Apply a HePaid transfer/credit state (from a response, a lookup or a webhook)."""
-    payout.provider_id = data.get("id") or payout.provider_id
-    fee = int(data.get("fee") or 0)
-    status = data.get("status")
-    if fee and not payout.fee_kobo and status != "Failed":
-        payout.fee_kobo = fee
+def apply_transfer_result(db: Session, payout: Payout, result: TransferResult) -> None:
+    """Apply a normalised transfer state (from a response, a status lookup or a webhook)."""
+    payout.provider_id = result.provider_id or payout.provider_id
+    if result.fee_kobo and not payout.fee_kobo and result.status != "failed":
+        payout.fee_kobo = result.fee_kobo
         ledger.post_entry(
             db, reference=f"payout:{payout.id}:fee", kind="transfer_fee",
             description=f"Transfer fee for {payout.rule_name}",
-            lines=[(ledger.collection_account(db, payout.user_id), -fee), (ledger.system_account(db, "fees"), fee)],
+            lines=[(ledger.collection_account(db, payout.user_id), -result.fee_kobo),
+                   (ledger.system_account(db, "fees"), result.fee_kobo)],
             user_id=payout.user_id, cycle_id=payout.cycle_id, payout_id=payout.id,
         )
-    if status in ("Pending", "Processing"):
-        if payout.status == "pending":
-            payout.status = "processing"
-        db.commit()
-    elif status == "Succeeded":
+    if result.status == "pending":
+        if payout.status == "retrying":
+            payout.status = "pending"
+            payout.failure_reason = None
+    elif result.status == "success":
         _settle(db, payout)
-    elif status == "Failed":
-        fail_payout(db, payout, data.get("failureReason") or "Transfer failed at the provider", commit=False)
-    elif status == "Reversed":
-        _reverse(db, payout, data.get("failureReason") or "Transfer was reversed")
+    elif result.status == "failed":
+        fail_payout(db, payout, result.failure_reason or "Transfer failed at the provider", commit=False)
+    elif result.status == "reversed":
+        _reverse(db, payout, result.failure_reason or "Transfer was reversed")
     db.commit()
     refresh_cycle(db, payout.cycle)
 
 
 def _settle(db: Session, payout: Payout) -> None:
-    if payout.status in ("succeeded", "failed", "reversed"):
+    if payout.status in ("success", "failed", "reversed"):
         return
     dest = (ledger.system_account(db, "external") if payout.destination_type == "beneficiary"
             else ledger.savings_account(db, db.get(Wallet, payout.wallet_id)))
@@ -349,7 +314,7 @@ def _settle(db: Session, payout: Payout) -> None:
         lines=[(ledger.in_transit_account(db, payout.user_id), -payout.amount_kobo), (dest, payout.amount_kobo)],
         user_id=payout.user_id, cycle_id=payout.cycle_id, payout_id=payout.id,
     )
-    payout.status = "succeeded"
+    payout.status = "success"
     payout.failure_reason = None
     payout.completed_at = utcnow()
 
@@ -357,7 +322,7 @@ def _settle(db: Session, payout: Payout) -> None:
 def fail_payout(db: Session, payout: Payout, reason: str, commit: bool = True) -> None:
     if payout.status in ("failed", "reversed", "skipped"):
         return
-    if payout.status == "succeeded":
+    if payout.status == "success":
         _reverse(db, payout, reason)
     else:
         collection = ledger.collection_account(db, payout.user_id)
@@ -390,7 +355,7 @@ def fail_payout(db: Session, payout: Payout, reason: str, commit: bool = True) -
 def _reverse(db: Session, payout: Payout, reason: str) -> None:
     if payout.status in ("reversed", "failed", "skipped"):
         return
-    source = (ledger.system_account(db, "external") if payout.status == "succeeded"
+    source = (ledger.system_account(db, "external") if payout.status == "success"
               else ledger.in_transit_account(db, payout.user_id))
     ledger.post_entry(
         db, reference=f"payout:{payout.id}:reversal", kind="payout_reversed",
@@ -410,24 +375,25 @@ def _reverse(db: Session, payout: Payout, reason: str) -> None:
 # ---------------------------------------------------------------- scheduled work
 
 
-def run_scheduled(db: Session, hepaid: HePaidClient, now: datetime | None = None) -> dict:
+def run_scheduled(db: Session, payments: PaymentProvider, now: datetime | None = None) -> dict:
     """Called by the cron endpoint: due pay-day cycles, retries and status polling."""
     now = now or lagos_now()
     report = {"credits_found": 0, "cycles_started": 0, "cycles_skipped": 0, "payouts_retried": 0,
               "payouts_polled": 0, "errors": []}
 
-    if not webhooks_configured():
+    if not payments.webhooks_enabled:
         for wallet in db.scalars(select(Wallet).where(Wallet.kind == "collection",
-                                                      Wallet.provider_status == "Active")).all():
+                                                      Wallet.provider_status == "active")).all():
             try:
-                found = sync_collection_credits(db, hepaid, wallet)
-            except HePaidError as e:
+                found = sync_collection_credits(db, payments, wallet)
+            except ProviderError as e:
                 report["errors"].append({"wallet_id": wallet.id, "code": e.code})
                 continue
             report["credits_found"] += len(found)
 
     # Users with income not yet split. Auto-split users are included too, so a split that was cut
-    # short (e.g. a serverless function frozen after answering a webhook) is picked up here.
+    # short (e.g. a serverless function frozen after answering a webhook) is picked up here. Pay days
+    # that passed while the job wasn't running are caught up: the check is "pay day <= today".
     started = utcnow()
     users = db.scalars(
         select(User).join(PayIn, PayIn.user_id == User.id).where(PayIn.cycle_id.is_(None)).distinct()
@@ -440,7 +406,7 @@ def run_scheduled(db: Session, hepaid: HePaidClient, now: datetime | None = None
         else:
             continue
         try:
-            cycle = run_cycle(db, hepaid, user, trigger, period_key_for(now))
+            cycle = run_cycle(db, payments, user, trigger, period_key_for(now))
             if _aware(cycle.created_at) >= started:
                 report["cycles_started"] += 1
         except AppError as e:
@@ -448,19 +414,25 @@ def run_scheduled(db: Session, hepaid: HePaidClient, now: datetime | None = None
             report["cycles_skipped"] += 1
             report["errors"].append({"user_id": user.id, "code": e.code})
 
+    # Not yet accepted by the provider (temporary error, or the process stopped mid-send): send again.
     cutoff = utcnow() - timedelta(seconds=30)
-    for payout in db.scalars(select(Payout).where(Payout.status == "pending", Payout.updated_at < cutoff)).all():
-        dispatch_payout(db, hepaid, payout)
+    resend = db.scalars(select(Payout).where(
+        Payout.updated_at < cutoff,
+        (Payout.status == "retrying") | ((Payout.status == "pending") & Payout.provider_id.is_(None)),
+    )).all()
+    for payout in resend:
+        dispatch_payout(db, payments, payout)
         report["payouts_retried"] += 1
 
+    # Accepted but not final: ask the provider (fallback for missed webhooks).
     cutoff = utcnow() - timedelta(minutes=2)
     for payout in db.scalars(
-        select(Payout).where(Payout.status == "processing", Payout.destination_type == "beneficiary",
-                             Payout.updated_at < cutoff)
+        select(Payout).where(Payout.status == "pending", Payout.provider_id.is_not(None),
+                             Payout.destination_type == "beneficiary", Payout.updated_at < cutoff)
     ).all():
         try:
-            apply_provider_state(db, payout, hepaid.get_transfer(payout.reference) or {})
+            apply_transfer_result(db, payout, payments.get_transfer(payout.reference))
             report["payouts_polled"] += 1
-        except HePaidError as e:
+        except ProviderError as e:
             report["errors"].append({"payout_id": payout.id, "code": e.code})
     return report

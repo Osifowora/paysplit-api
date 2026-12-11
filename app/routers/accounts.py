@@ -22,10 +22,11 @@ from app.schemas import (
     WalletUpdateIn,
 )
 from app.services import ledger
-from app.services.engine import sync_collection_credits, webhooks_configured
-from app.services.hepaid import HePaidError, get_hepaid
+from app.providers.base import ProviderError
+from app.providers.registry import payment_provider
+from app.services.engine import sync_collection_credits
 from app.services.notify import audit
-from app.services.wallets import apply_provider_data, ensure_collection_wallet, get_collection_wallet, provision
+from app.services.wallets import apply_account_info, ensure_collection_wallet, get_collection_wallet, provision
 
 router = APIRouter(prefix="/v1")
 
@@ -41,7 +42,7 @@ def _wallet_out(db: Session, w: Wallet) -> WalletOut:
 @router.post("/collection-account", response_model=WalletOut, tags=["Collection account"])
 def open_collection_account(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Open (or finish opening) the dedicated account that receives salary. Needs KYC tier 1. Idempotent."""
-    w = ensure_collection_wallet(db, get_hepaid(), user)
+    w = ensure_collection_wallet(db, payment_provider(), user)
     audit(db, "collection_account.opened", user_id=user.id, target_type="wallet", target_id=w.id,
           ip=client_ip(request))
     db.commit()
@@ -54,11 +55,11 @@ def get_collection_account(user: User = Depends(get_current_user), db: Session =
     w = get_collection_wallet(db, user.id)
     if w is None:
         raise not_found("Collection account")
-    if w.provider_status == "Pending":
+    if w.provider_status == "pending":
         try:
-            apply_provider_data(w, get_hepaid().get_wallet(w.provider_reference) or {})
+            apply_account_info(w, payment_provider().get_account(w.provider_reference))
             db.commit()
-        except HePaidError:
+        except ProviderError:
             pass
     return _wallet_out(db, w)
 
@@ -66,16 +67,17 @@ def get_collection_account(user: User = Depends(get_current_user), db: Session =
 @router.post("/collection-account/sync", response_model=list[PayInOut], tags=["Collection account"])
 def sync_collection(background: BackgroundTasks, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    """Check HePaid for income not yet recorded (fallback when webhooks are not configured).
+    """Check the provider for income not yet recorded (fallback when webhooks are not configured).
     New income triggers the automatic split if it is enabled."""
-    if webhooks_configured():
+    payments = payment_provider()
+    if payments.webhooks_enabled:
         raise AppError(409, "webhooks_active", "Income is recorded from webhooks; no sync needed")
     w = get_collection_wallet(db, user.id)
-    if w is None or w.provider_status != "Active":
+    if w is None or w.provider_status != "active":
         raise not_found("Collection account")
     try:
-        found = sync_collection_credits(db, get_hepaid(), w)
-    except HePaidError as e:
+        found = sync_collection_credits(db, payments, w)
+    except ProviderError as e:
         raise AppError(502, "provider_error", f"Could not read the account: {e.code}")
     if found and user.auto_split_on_credit:
         from app.routers.webhooks import _auto_split
@@ -85,7 +87,7 @@ def sync_collection(background: BackgroundTasks, user: User = Depends(get_curren
 
 @router.get("/collection-account/reconcile", response_model=ReconcileOut, tags=["Collection account"])
 def reconcile_collection(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Compare PaySplit's ledger with the balance HePaid holds for this account."""
+    """Compare PaySplit's ledger with the balance the payment provider holds for this account."""
     w = get_collection_wallet(db, user.id)
     if w is None:
         raise not_found("Collection account")
@@ -93,16 +95,15 @@ def reconcile_collection(user: User = Depends(get_current_user), db: Session = D
     transit = ledger.in_transit_account(db, user.id).balance_kobo
     db.commit()
     try:
-        data = get_hepaid().get_wallet(w.provider_reference) or {}
-    except HePaidError as e:
+        info = payment_provider().get_account(w.provider_reference)
+    except ProviderError as e:
         return ReconcileOut(ledger_balance_kobo=ledger_bal, provider_available_kobo=None,
                             provider_in_transit_kobo=None, in_transit_kobo=transit, matches=None,
                             note=f"Provider unavailable: {e.code}")
-    bal = data.get("balance") or {}
-    available = int(bal.get("available") or 0)
+    available = info.available_kobo or 0
     return ReconcileOut(
         ledger_balance_kobo=ledger_bal, provider_available_kobo=available,
-        provider_in_transit_kobo=int(bal.get("inTransit") or 0), in_transit_kobo=transit,
+        provider_in_transit_kobo=info.in_transit_kobo or 0, in_transit_kobo=transit,
         matches=available == ledger_bal,
         note="Ledger collection balance should equal the provider's available balance once transfers settle",
     )
@@ -120,7 +121,7 @@ def list_wallets(user: User = Depends(get_current_user), db: Session = Depends(g
 @router.post("/wallets", response_model=WalletOut, status_code=status.HTTP_201_CREATED, tags=["Wallets"])
 def create_wallet(body: WalletIn, request: Request, user: User = Depends(get_current_user),
                   db: Session = Depends(get_db)):
-    """Create a savings wallet, held at HePaid. Needs KYC tier 1."""
+    """Create a savings wallet, held at the payment provider. Needs KYC tier 1."""
     if user.kyc_tier < 1:
         raise AppError(403, "kyc_required", "Verify your identity before creating wallets")
     wallet_id = new_id()
@@ -132,7 +133,7 @@ def create_wallet(body: WalletIn, request: Request, user: User = Depends(get_cur
     except IntegrityError:
         db.rollback()
         raise AppError(409, "wallet_exists", "You already have a wallet with this name")
-    provision(db, get_hepaid(), user, w)
+    provision(db, payment_provider(), user, w)
     audit(db, "wallet.created", user_id=user.id, target_type="wallet", target_id=w.id, ip=client_ip(request))
     db.commit()
     return _wallet_out(db, w)
@@ -169,9 +170,9 @@ def update_wallet(wallet_id: str, body: WalletUpdateIn, user: User = Depends(get
 @router.post("/wallets/{wallet_id}/retry-provisioning", response_model=WalletOut, tags=["Wallets"])
 def retry_wallet(wallet_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     w = _own_wallet(db, user, wallet_id)
-    if w.provider_status == "Active":
+    if w.provider_status == "active":
         return _wallet_out(db, w)
-    provision(db, get_hepaid(), user, w)
+    provision(db, payment_provider(), user, w)
     return _wallet_out(db, w)
 
 
@@ -199,8 +200,8 @@ def list_banks(_: User = Depends(get_current_user)):
     """Nigerian banks and their codes (cached for a day)."""
     if not _bank_cache["banks"] or time.time() - _bank_cache["at"] > 86400:
         try:
-            data = get_hepaid().list_banks() or []
-        except HePaidError as e:
+            data = payment_provider().list_banks()
+        except ProviderError as e:
             raise AppError(502, "provider_error", f"Could not load banks: {e.code}")
         _bank_cache.update(at=time.time(), banks=[BankOut(code=b["code"], name=b["name"]) for b in data])
     return _bank_cache["banks"]
@@ -224,10 +225,10 @@ def create_beneficiary(body: BeneficiaryIn, request: Request, user: User = Depen
         raise AppError(409, "beneficiary_exists", "This account is already a beneficiary", {"id": dup.id})
     s = get_settings()
     try:
-        info = get_hepaid().resolve_account(body.bank_code, body.account_number) or {}
-        account_name, bank_name, verified = info.get("accountName"), info.get("bankName"), True
-    except HePaidError as e:
-        # HePaid test mode cannot look up NGN accounts at all, so test keys may fall back to a
+        resolved = payment_provider().resolve_account(body.bank_code, body.account_number)
+        account_name, bank_name, verified = resolved.account_name, resolved.bank_name, True
+    except ProviderError as e:
+        # The HePaid sandbox cannot look up NGN accounts at all, so test keys may fall back to a
         # client-supplied name (flagged name_verified=false). Live keys never do.
         test_mode = s.hepaid_secret_key.startswith("hp_test_")
         if not (test_mode and s.allow_unresolved_beneficiaries_in_test and body.account_name):

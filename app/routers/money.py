@@ -39,7 +39,7 @@ from app.schemas import (
     TransactionOut,
 )
 from app.services.engine import run_cycle
-from app.services.hepaid import get_hepaid
+from app.providers.registry import payment_provider
 from app.services.notify import audit
 
 router = APIRouter(prefix="/v1")
@@ -54,7 +54,7 @@ def run_now(request: Request, idempotency_key: str = Header(..., alias="Idempote
             user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Split all income received since the last split, now. Repeating a request with the same
     Idempotency-Key returns the same cycle instead of running again."""
-    cycle = run_cycle(db, get_hepaid(), user, "manual", f"manual:{idempotency_key}")
+    cycle = run_cycle(db, payment_provider(), user, "manual", f"manual:{idempotency_key}")
     audit(db, "cycle.manual_run", user_id=user.id, target_type="cycle", target_id=cycle.id, ip=client_ip(request))
     db.commit()
     db.refresh(cycle)
