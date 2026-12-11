@@ -23,7 +23,7 @@ from app.schemas import (
     UserOut,
 )
 from app.security import create_access_token, hash_password, new_opaque_token, rate_limiter, sha256, verify_password
-from app.services.notify import audit, send_email
+from app.services.notify import audit, notify, send_email
 
 router = APIRouter(prefix="/v1/auth", tags=["Auth"])
 
@@ -78,8 +78,16 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         audit(db, "auth.login_failed", user_id=user.id if user else None, ip=ip)
         db.commit()
         raise AppError(401, "invalid_credentials", "Email or password is incorrect")
+    agent = (request.headers.get("user-agent") or "")[:300]
+    known = db.scalar(select(AuthSession.id).where(AuthSession.user_id == user.id, AuthSession.ip == ip,
+                                                   AuthSession.user_agent == agent))
     tokens = _issue(db, user, request)
     audit(db, "auth.login", user_id=user.id, ip=ip, details={"session_id": tokens.session_id})
+    if known is None:
+        notify(db, user, "security.new_login", "New sign-in to your account",
+               f"Your PaySplit account was signed in from a new device or network ({agent[:80] or 'unknown device'}, "
+               f"IP {ip}). If this wasn't you, reset your password and sign out other sessions.",
+               {"session_id": tokens.session_id})
     db.commit()
     return tokens
 
