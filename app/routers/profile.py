@@ -3,8 +3,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import client_ip, get_current_user
+from app.deps import client_ip, get_current_user, get_signed_in_user
 from app.errors import AppError
+from app.regions import REGIONS, normalise_phone
 from app.models import AuditLog, SplitRule, User
 from app.schemas import AuditOut, Page, PayScheduleIn, ProfileUpdateIn, UserOut
 from app.services.notify import audit
@@ -14,18 +15,38 @@ router = APIRouter(prefix="/v1/me", tags=["Profile"])
 
 
 @router.get("", response_model=UserOut)
-def get_profile(user: User = Depends(get_current_user)):
+def get_profile(user: User = Depends(get_signed_in_user)):
     return user
 
 
 @router.patch("", response_model=UserOut)
 def update_profile(body: ProfileUpdateIn, request: Request, user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    if body.full_name is not None and user.kyc_tier > 0 and body.full_name != user.full_name:
-        raise AppError(409, "name_locked", "Your name is locked after identity verification")
+    """Profile setup and edits: country (see GET /v1/countries) and a phone number valid for it, and your
+    name. Name and country are locked once your identity is verified."""
     changes = body.model_dump(exclude_none=True)
+    if "country" in changes:
+        changes["country"] = changes["country"].upper()
+        if changes["country"] not in REGIONS:
+            raise AppError(422, "unsupported_country", "PaySplit doesn't support that country yet",
+                           {"supported": list(REGIONS)})
+    if user.kyc_tier > 0:
+        for field in ("first_name", "last_name", "country"):
+            if field in changes and changes[field] != getattr(user, field):
+                raise AppError(409, f"{'country' if field == 'country' else 'name'}_locked",
+                               "Name and country are locked after identity verification")
+    country = changes.get("country", user.country)
+    if "phone" in changes or ("country" in changes and user.phone):
+        if not country:
+            raise AppError(422, "country_required", "Choose your country before adding a phone number")
+        try:
+            changes["phone"] = normalise_phone(country, changes.get("phone", user.phone))
+        except ValueError as e:
+            raise AppError(422, "invalid_phone", str(e))
     for k, v in changes.items():
         setattr(user, k, v)
+    if "first_name" in changes or "last_name" in changes:
+        user.full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
     audit(db, "profile.updated", user_id=user.id, ip=client_ip(request), details={"fields": list(changes)})
     db.commit()
     return user

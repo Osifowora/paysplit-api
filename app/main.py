@@ -6,7 +6,7 @@ from app.config import get_settings
 from app.db import init_db
 from app.errors import install_error_handlers
 from app.observability import install_request_logging, setup_logging, setup_sentry
-from app.routers import accounts, auth, kyc, money, overview, profile, rules, webhooks
+from app.routers import accounts, auth, kyc, money, onboarding, overview, profile, rules, webhooks
 
 setup_logging()
 setup_sentry()
@@ -52,7 +52,7 @@ async def security_headers(request: Request, call_next):
 install_request_logging(app)  # added last, so it wraps everything and sees every response
 
 
-for r in (auth.router, profile.router, overview.router, kyc.router, accounts.router, rules.router, money.router,
+for r in (auth.router, onboarding.router, profile.router, overview.router, kyc.router, accounts.router, rules.router, money.router,
           webhooks.router):
     app.include_router(r)
 
