@@ -14,6 +14,7 @@ os.environ.update(
     HEPAID_WEBHOOK_SECRET="whsec_test",
     CRON_SECRET="cron-test",
     SMTP_HOST="",
+    SENTRY_DSN="",  # never report test runs
 )
 
 import pytest  # noqa: E402

@@ -23,3 +23,10 @@ def test_responses_carry_a_request_id_and_readiness_checks_the_database(client):
     assert r.status_code == 200 and r.json()["database"] == "ok"
     assert r.headers["X-Request-ID"] == "req-12345678"
     assert len(client.get("/health").headers["X-Request-ID"]) == 32
+
+
+def test_sentry_setup_never_crashes_the_app(monkeypatch):
+    from app.config import get_settings
+    from app.observability import setup_sentry
+    monkeypatch.setattr(get_settings(), "sentry_dsn", "not-a-valid-dsn")
+    assert setup_sentry() is False
