@@ -9,6 +9,7 @@ engine behind it (identity verification, the split engine, the money ledger, sch
 - **Postman collection:** [docs/paysplit.postman_collection.json](docs/paysplit.postman_collection.json)
 - **curl walkthrough:** [docs/api-examples.md](docs/api-examples.md)
 - **Tool choices:** [docs/tool-choices.md](docs/tool-choices.md)
+- **PRD coverage (FR-01 to FR-33):** [docs/prd-coverage.md](docs/prd-coverage.md)
 
 ## How it works
 
@@ -23,18 +24,24 @@ engine behind it (identity verification, the split engine, the money ledger, sch
    (beneficiary)    (beneficiary)     (savings wallet at HePaid)
 ```
 
-1. **Sign up** and **verify identity** (BVN or NIN via Dojah, or Prembly). Passing opens a dedicated **collection
-   account**: a HePaid wallet with its own NUBAN (a partner bank such as Wema or Sterling in test mode), linked
-   to the user's BVN/NIN.
-2. The user adds **beneficiaries** (bank accounts), **savings wallets** (also HePaid wallets) and **split
-   rules**: a fixed amount or a percentage, sent to a beneficiary or a wallet, in priority order.
+1. **Sign up** (first name, last name, email, password, confirm password) and **verify the email** with a
+   6-digit code. Then set **country and phone**, and **verify identity** for that country (Nigeria: BVN or NIN
+   via Dojah or Prembly; liveness optional, raising limits). Passing opens a dedicated **salary (collection)
+   account**: a HePaid wallet with its own NUBAN, linked to the user's BVN/NIN.
+2. The user adds categorised **wallets** (optional target) and **beneficiaries**, and one **split rule** per
+   destination: a fixed amount or a percentage, priority 1 to 10. Rules are saved as drafts (allowed before
+   KYC) and activated after review (needs KYC). The **expected salary day** is shown on the dashboard and used
+   for reminders, but never starts a split.
 3. Salary arrives in the collection account. HePaid notifies us (signed webhook, or polling as a fallback),
-   and we record a **pay-in**.
-4. The **split** runs automatically on the credit and/or on the user's pay day, or on demand. Payouts are
-   funded **from the collection account itself**: transfers use it as `sourceWallet`, and savings are moved
-   wallet-to-wallet. The user's external bank account is never debited.
-5. Every movement is written to a **double-entry ledger**; users get a dashboard, balances, filterable history,
-   receipts, CSV statements, in-app notifications, emails and a full data export.
+   and we record a **pay-in**: only then is money available to split.
+4. The **split** runs automatically on each confirmed salary, or with **Run Now** after a review. Rules run in
+   priority order against what is left; a rule that doesn't fit is skipped whole (with the requested and
+   available amounts) and the remainder stays in the salary account. Payouts are funded **from the collection
+   account itself**. Wallet money can be **moved back to the salary account**.
+5. Every movement is written to a **double-entry ledger**; users get a dashboard, balances, typed and
+   filterable history, receipts and statements (CSV and PDF), notifications with preferences, emails and a
+   data export. **Admins** have their own sign-in, a platform overview, user and salary views, and can send
+   **test salary pay-ins** that run the real split.
 
 ## Design decisions
 
@@ -93,17 +100,27 @@ scheduler only ever see the port and its normalised records, never a vendor clie
 ### Verification and limits
 | Tier | Reached by | Can do |
 |---|---|---|
-| 0 | sign-up | set up rules and beneficiaries; **no collection account, no payouts** |
+| 0 | sign-up + email verified | dashboard, wallets, beneficiaries, draft rules; **no salary account, no activation, no money movement** |
 | 1 | BVN or NIN verified (Dojah or Prembly), name matches account | collection account, savings, beneficiary payouts up to NGN 100,000/day |
 | 2 | tier 1 + selfie **liveness** + face match to the ID photo | payouts up to NGN 5,000,000/day |
 
 Payouts over the daily limit are skipped with reason `tier_limit`, and the money stays in the collection account.
+`GET /v1/kyc/status` gives the overall PRD status (`not_started`, `in_progress`, `pending_review`,
+`action_required`, `approved`, `rejected`, `reverification_required`) with the next step; provider outages and
+fixable name mismatches are `action_required`, never a rejection. Countries are configured in
+`app/regions.py` (phone format, ID documents, extra fields, liveness); Nigeria is live, others are configured
+but answer `unsupported_region` until a provider adapter is registered.
 
 ### Security
 - Passwords hashed with **Argon2**. Short-lived JWT access tokens (15 min) are tied to a server-side
   session, so logout and revocation take effect immediately. Refresh tokens are opaque, stored hashed and
   **rotate** on every use. Password reset uses single-use hashed codes (30 min) and signs out all sessions.
-- Every resource is scoped to its owner; another user's IDs return 404.
+- Every resource is scoped to its owner; another user's IDs return 404. Everything past sign-up needs a
+  **verified email**; every restricted financial action is checked by the backend.
+- **Admins** are a separate table with their own token type: a customer token is rejected by `/v1/admin/*` and
+  an admin token by the customer API. There is no admin sign-up (`ADMIN_BOOTSTRAP` creates them); every admin
+  action, including viewing a user, is audited. Beneficiary account numbers are masked everywhere unless the
+  owner asks to reveal one (audited).
 - BVN/NIN are **encrypted at rest** (Fernet); only the last 4 digits are shown. Selfies are never stored,
   only scores. Rate limits apply to login, sign-up, password reset and KYC.
 - Sensitive actions (logins, KYC, beneficiary and rule changes, manual runs) are written to an **audit
@@ -111,6 +128,16 @@ Payouts over the daily limit are skipped with reason `tier_limit`, and the money
 - Secrets come only from environment variables; `.env` is git-ignored and `.env.example` has placeholders.
 - **Privacy:** `GET /v1/me/export` downloads everything held about the user as JSON (ID numbers as last 4
   digits only, no secrets). Logs mask emails and 10–11 digit numbers (accounts, BVN, NIN).
+
+### Split rules and executions
+- A **rule** is the instruction; an **execution** (`/v1/cycles`) is what happened to one salary. Executions
+  are `pending` (awaiting the bank), `successful`, `partially_completed` or `failed`, and show money to
+  wallets, to beneficiaries, in flight and remaining. Each payout records requested, available and allocated
+  amounts.
+- One rule per destination (409 `destination_has_rule` points to the existing rule); rules are `draft`,
+  `active` or `paused`, and every rule says whether it can run right now and why not.
+- Automatic splits key on the first pay-in (`credit:<pay-in id>`), Run Now on its Idempotency-Key, and test
+  pay-ins on the admin run, so no salary is split twice however the triggers race.
 
 ### Notifications and email
 Each event creates an in-app notification (`/v1/notifications`) and an email (ZeptoMail SMTP):
@@ -123,11 +150,15 @@ Each event creates an in-app notification (`/v1/notifications`) and an email (Ze
 | Not enough income for every rule | `split.insufficient_funds` |
 | Transfer failed / retrying / reversed | `transfer.failed`, `transfer.retrying`, `transfer.reversed` |
 | Receipt for each completed payout | `payout.receipt` |
-| Split due tomorrow | `split.upcoming` |
+| Salary expected tomorrow (an estimate) | `split.upcoming` |
+| Money moved from a wallet to the salary account (in-app) | `wallet.moved_to_salary` |
 | Last month's summary (from the 1st) | `split.monthly_summary` |
 | Sign-in from a new device or network | `security.new_login` |
 
-Plus a welcome email at sign-up and password reset / changed emails.
+Plus the email-verification code at sign-up, a welcome once verified, and password reset / changed emails.
+Users can switch off optional email topics (`/v1/me/notification-preferences`: salary received, receipts, split
+results, reminders, monthly summary); welcome, security, verification results and failed or reversed transfers
+are mandatory. In-app notifications are always recorded, and preferences never affect money.
 
 ### Observability
 - **Structured JSON logs** with a request id on every line; each response carries `X-Request-ID`.
@@ -186,6 +217,7 @@ that the books balance.
 | `DOJAH_APP_ID`, `DOJAH_SECRET_KEY` | Dojah sandbox credentials |
 | `SMTP_*` | ZeptoMail SMTP settings |
 | `SENTRY_DSN` | Optional Sentry DSN for error tracking |
+| `ADMIN_BOOTSTRAP` | Admins to create at start-up: `email|argon2-hash;...` (an empty hash means: set the password with the forgot-password flow) |
 | `TIER1_DAILY_PAYOUT_LIMIT_KOBO`, `TIER2_DAILY_PAYOUT_LIMIT_KOBO` | Tier limits |
 
 ## Deploy (Vercel + Neon)
@@ -227,10 +259,11 @@ the scheduler. This is safe because every step is idempotent.
 - Tables are created by SQLAlchemy at start-up, and `app/db.py` applies a short list of idempotent
   migrations. A larger team would move to Alembic.
 - The rate limiter is in-memory per instance; production would back it with Redis.
-- Extra income in a month that was already auto-split stays in the collection account until the user runs
-  a manual split (one automatic split per period).
-- Withdrawals from savings wallets and editing a beneficiary's bank details are out of scope. To pay a
-  different account, add a new beneficiary.
+- The admin and customer experiences are APIs; the web dashboards are the frontend team's.
+- Push and SMS notifications are not available at launch (email and in-app are); KYC outside Nigeria is
+  configured but not launched.
+- Direct external withdrawals from wallets are out of v1 scope (PRD 6.2); money leaves a wallet only by
+  moving back to the salary account.
 
 ## Project layout
 
@@ -242,7 +275,9 @@ app/
   schemas.py         request/response models
   security.py        hashing, JWT, encryption, rate limiting
   observability.py   JSON logs, redaction, request ids, Sentry
-  routers/           auth, profile, overview (dashboard, export), kyc, accounts, rules, money, webhooks
+  regions.py         per-country onboarding: phone format, ID documents, liveness
+  routers/           auth, onboarding, profile, overview (dashboard, export), kyc, accounts, rules, money,
+                     webhooks, admin
   providers/
     base.py          ports: PaymentProvider, VerificationProvider, normalised records and statuses
     registry.py      region router: picks the adapters
@@ -254,7 +289,9 @@ app/
     ledger.py        double-entry ledger (derived balances)
     engine.py        pay-ins, cycles, payouts, scheduler, scheduled notices
     wallets.py       collection/savings account provisioning
-    notify.py        notifications, email, audit
+    notify.py        notifications, email preferences, audit
+    pdf.py           PDF statements and receipts
+    admins.py        admin bootstrap
 tests/               engine and end-to-end tests
 docs/                OpenAPI spec, Postman collection, curl examples, writeups
 ```
