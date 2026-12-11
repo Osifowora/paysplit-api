@@ -43,16 +43,14 @@ the same models work on SQLite (tests) and Postgres (production).
 
 The KYC flow talks to a small provider interface, so the provider is a setting (`KYC_PROVIDER`).
 
-**Prembly (formerly IdentityPass, sandbox)**: Nigerian KYC with BVN and NIN lookup, BVN/NIN-with-face
-match and passive liveness from a single selfie, behind one API key. Sandbox and live share one URL,
-and the key decides the mode. I added it because Dojah onboards companies through its sales team, and
-Prembly's sandbox was available straight away.
-
-
-**Dojah (sandbox)**: Nigerian KYC, suggested in the brief.
+**Dojah (sandbox), the provider in use**: Nigerian KYC, suggested in the brief.
 - BVN and NIN lookup for tier 1, then a **selfie liveness check** plus a **face match** against the ID
   photo for tier 2. That covers "NIN/BVN + a liveness check".
 - Free sandbox with documented test IDs.
+
+**Prembly (formerly IdentityPass), supported alternative**: BVN and NIN lookup, face match and passive
+liveness behind one API key. Dojah's sign-up needs a company or school email and manual approval, so I
+built Prembly support as a fallback; setting `PREMBLY_API_KEY` (or `KYC_PROVIDER=prembly`) switches to it.
 
 ## Authentication and security
 
@@ -96,4 +94,5 @@ design, so overlapping triggers are safe.
 
 - **Git and GitHub** for version control and CI.
 - **Postman**: a collection generated from the OpenAPI spec (`docs/paysplit.postman_collection.json`).
-- **Monnify bank simulator**: the sandbox behind HePaid, used to send test salary into collection accounts.
+- **Test salary**: `scripts/send_test_salary.py` credits a collection wallet from the HePaid sandbox balance.
+  Monnify's bank simulator, the sandbox behind HePaid, can also send transfers to the account number.
