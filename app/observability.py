@@ -65,10 +65,15 @@ def setup_sentry() -> bool:
     s = get_settings()
     if not s.sentry_dsn:
         return False
-    import sentry_sdk
+    try:
+        import sentry_sdk
 
-    sentry_sdk.init(dsn=s.sentry_dsn, environment=s.app_env, send_default_pii=False, traces_sample_rate=0.0,
-                    before_send=_scrub)
+        # No request bodies, and _scrub strips headers, cookies and user data from every event.
+        sentry_sdk.init(dsn=s.sentry_dsn, environment=s.app_env, traces_sample_rate=0.0,
+                        max_request_body_size="never", before_send=_scrub)
+    except Exception:  # error tracking must never stop the API from starting
+        logging.getLogger("paysplit.observability").exception("Sentry could not start")
+        return False
     return True
 
 
