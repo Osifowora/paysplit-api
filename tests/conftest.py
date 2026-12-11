@@ -134,10 +134,26 @@ def client(hepaid, emails):
         yield c
 
 
-def signup(client, email="ada@example.com", name="Ada Obi"):
-    r = client.post("/v1/auth/signup", json={"email": email, "password": "Passw0rd!", "full_name": name})
+def email_code(email):
+    """The latest verification code emailed to this address (tests capture emails)."""
+    import re
+    mail = [m for m in notify_mod.sent_emails if m["to"] == email and "Verify" in m["subject"]][-1]
+    return re.search(r"\b(\d{6})\b", mail["text"]).group(1)
+
+
+def signup(client, email="ada@example.com", name="Ada Obi", verify=True, profile=True):
+    first, last = name.split(" ", 1)
+    r = client.post("/v1/auth/signup", json={"email": email, "password": "Passw0rd!", "confirm_password": "Passw0rd!",
+                                             "first_name": first, "last_name": last})
     assert r.status_code == 201, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    if verify:
+        r = client.post("/v1/auth/email/verify", json={"code": email_code(email)}, headers=h)
+        assert r.status_code == 200 and r.json()["email_verified"], r.text
+    if verify and profile:
+        r = client.patch("/v1/me", json={"country": "NG", "phone": "08031234567"}, headers=h)
+        assert r.status_code == 200, r.text
+    return h
 
 
 def send_webhook(client, event_type, data, event_id=None):

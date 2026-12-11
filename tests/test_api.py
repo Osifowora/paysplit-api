@@ -194,7 +194,11 @@ def test_unverified_user_cannot_disburse_and_tier1_has_limits(client, hepaid):
     h = signup(client)
     assert client.post("/v1/collection-account", headers=h).json()["error"]["code"] == "kyc_required"
     assert client.post("/v1/cycles/run", headers={**h, "Idempotency-Key": "manual-0001"}).status_code == 403
-    assert client.post("/v1/wallets", json={"name": "x"}, headers=h).status_code == 403
+    w = client.post("/v1/wallets", json={"name": "x"}, headers=h)  # configuration is allowed before KYC...
+    assert w.status_code == 201 and w.json()["provider_status"] == "pending"
+    assert client.post(f"/v1/wallets/{w.json()['id']}/retry-provisioning", headers=h).status_code == 403
+    client.post("/v1/kyc/identity", json={"id_type": "bvn", "id_number": "22222222222"}, headers=h)
+    assert client.get(f"/v1/wallets/{w.json()['id']}", headers=h).json()["provider_status"] == "active"  # ...opens later
 
     h1 = verified_user(client, "tier1@example.com", liveness=False)
     setup_rules(client, h1)
@@ -233,7 +237,8 @@ def test_password_reset_flow(client, emails):
 
 
 def test_refresh_rotates(client):
-    r = client.post("/v1/auth/signup", json={"email": "r@example.com", "password": "Passw0rd!", "full_name": "R R"})
+    r = client.post("/v1/auth/signup", json={"email": "r@example.com", "password": "Passw0rd!",
+                                             "confirm_password": "Passw0rd!", "first_name": "R", "last_name": "R"})
     old = r.json()["refresh_token"]
     r2 = client.post("/v1/auth/refresh", json={"refresh_token": old})
     assert r2.status_code == 200
