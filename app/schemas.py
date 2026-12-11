@@ -1,6 +1,6 @@
 """Request/response models. All amounts are integer kobo (NGN x 100)."""
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -330,6 +330,8 @@ class TransactionOut(BaseModel):
     kind: str
     description: str
     amount_kobo: int = Field(description="Net effect on this user's money (collection + savings)")
+    status: str = Field(description="pending | retrying | success | failed | reversed (the payout's status for "
+                                    "payout entries; income and adjustments are success)")
     cycle_id: str | None
     payout_id: str | None
     pay_in_id: str | None
@@ -402,3 +404,39 @@ class AuditOut(ORM):
     ip: str | None
     details: dict | None
     created_at: datetime
+
+
+# ---------------------------------------------------------------- dashboard & export
+
+class DashboardVerification(BaseModel):
+    verification_status: str
+    liveness_status: str
+    tier: int
+    daily_payout_limit_kobo: int
+    used_today_kobo: int
+    next_step: str | None
+
+
+class NextSplitOut(BaseModel):
+    mode: Literal["on_credit", "pay_day", "on_credit_and_pay_day", "manual_only"]
+    next_date: date | None = Field(description="Next scheduled pay day (Lagos), if a pay day is set")
+    unsplit_income_kobo: int = Field(description="Income waiting in the collection account")
+    active_rules: int
+    expected_income_kobo: int | None
+
+
+class CollectionDetails(BaseModel):
+    bank_name: str | None
+    account_number: str | None
+    account_name: str | None
+    status: str
+
+
+class DashboardOut(BaseModel):
+    verification: DashboardVerification
+    balances: BalancesOut
+    collection_account: CollectionDetails | None
+    next_split: NextSplitOut
+    last_cycle: CycleOut | None
+    recent_activity: list[TransactionOut]
+    unread_notifications: int

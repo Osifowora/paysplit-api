@@ -41,6 +41,23 @@ def lagos_now() -> datetime:
     return datetime.now(LAGOS_TZ)
 
 
+def payouts_used_today(db: Session, user_id: str) -> int:
+    """Beneficiary payouts counted against today's (Lagos) tier limit."""
+    day_start = lagos_now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return int(db.scalar(select(func.coalesce(func.sum(Payout.amount_kobo), 0)).where(
+        Payout.user_id == user_id, Payout.destination_type == "beneficiary",
+        Payout.status.in_(ACTIVE_PAYOUT_STATES), Payout.created_at >= day_start)))
+
+
+def next_pay_date(pay_day: int, now: datetime) -> datetime:
+    """The next date (Lagos) the scheduled split is due: this month's pay day, or next month's."""
+    today = now.astimezone(LAGOS_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    if today.day <= pay_day:
+        return today.replace(day=pay_day)
+    first_next = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+    return first_next.replace(day=pay_day)
+
+
 def period_key_for(dt: datetime) -> str:
     return dt.astimezone(LAGOS_TZ).strftime("%Y-%m")
 
@@ -148,17 +165,7 @@ def run_cycle(db: Session, payments: PaymentProvider, user: User, trigger: str, 
     )
 
     limit = tier_daily_limit(user.kyc_tier)
-    day_start = lagos_now().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    used_today = int(
-        db.scalar(
-            select(func.coalesce(func.sum(Payout.amount_kobo), 0)).where(
-                Payout.user_id == user.id,
-                Payout.destination_type == "beneficiary",
-                Payout.status.in_(ACTIVE_PAYOUT_STATES),
-                Payout.created_at >= day_start,
-            )
-        )
-    )
+    used_today = payouts_used_today(db, user.id)
 
     collection = ledger.collection_account(db, user.id)
     transit = ledger.in_transit_account(db, user.id)
