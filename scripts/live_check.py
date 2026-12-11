@@ -36,7 +36,7 @@ def main(base: str, cron_secret: str | None = None) -> None:
     banks = show("banks (HePaid)", c.get("/v1/banks", headers=h), 200)
     print(f"     {len(banks.json())} banks")
     show("pay schedule", c.put("/v1/me/pay-schedule", headers=h,
-                               json={"pay_day": 25, "expected_income_kobo": 60000000, "auto_split_on_credit": True}), 200)
+                               json={"expected_salary_day": 25, "expected_income_kobo": 60000000, "auto_split_on_credit": True}), 200)
     show("balances", c.get("/v1/balances", headers=h), 200)
     show("notifications", c.get("/v1/notifications", headers=h), 200)
     show("audit log", c.get("/v1/me/audit-log", headers=h), 200)

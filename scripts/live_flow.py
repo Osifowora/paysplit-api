@@ -63,10 +63,11 @@ def main(base: str, email: str, password: str) -> None:
             {"name": "Save", "kind": "fixed", "amount_kobo": 200_000 * NGN, "destination_type": "wallet",
              "wallet_id": savings["id"], "priority": 4},
         ):
-            call(f"create rule {rule['name']}", "POST", "/v1/rules", headers=h, json=rule)
+            r = call(f"create rule {rule['name']} (draft)", "POST", "/v1/rules", headers=h, json=rule).json()
+            call(f"activate rule {rule['name']}", "POST", f"/v1/rules/{r['id']}/activate", headers=h)
 
     call("pay schedule", "PUT", "/v1/me/pay-schedule", headers=h,
-         json={"pay_day": 25, "expected_income_kobo": 600_000 * NGN, "auto_split_on_credit": True})
+         json={"expected_salary_day": 25, "expected_income_kobo": 600_000 * NGN, "auto_split_on_credit": True})
     p = call("preview NGN 600,000", "GET", "/v1/rules/preview", headers=h,
              params={"amount_kobo": 600_000 * NGN}).json()
     for line in p.get("lines", []):

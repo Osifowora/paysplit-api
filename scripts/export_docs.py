@@ -22,7 +22,7 @@ BODIES = {
     ("POST", "/v1/auth/password/reset"): {"token": "<code from email>", "new_password": "NewPassw0rd"},
     ("POST", "/v1/auth/password/change"): {"current_password": "{{password}}", "new_password": "NewPassw0rd"},
     ("PATCH", "/v1/me"): {"phone": "08012345678"},
-    ("PUT", "/v1/me/pay-schedule"): {"pay_day": 25, "expected_income_kobo": 60000000, "auto_split_on_credit": True},
+    ("PUT", "/v1/me/pay-schedule"): {"expected_salary_day": 25, "expected_income_kobo": 60000000, "auto_split_on_credit": True},
     ("POST", "/v1/kyc/identity"): {"id_type": "bvn", "id_number": "22222222222"},
     ("POST", "/v1/kyc/liveness"): {"selfie_image": "<base64 JPEG selfie>"},
     ("POST", "/v1/wallets"): {"name": "Rainy day", "target_kobo": 100000000},
