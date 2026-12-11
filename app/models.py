@@ -97,7 +97,7 @@ class KycCheck(Base):
     id: Mapped[str] = _id()
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     check_type: Mapped[str] = mapped_column(String(16))  # bvn | nin | liveness
-    status: Mapped[str] = mapped_column(String(16))  # passed | failed | error
+    status: Mapped[str] = mapped_column(String(16))  # approved | rejected | error
     id_last4: Mapped[str | None] = mapped_column(String(4))
     summary: Mapped[dict | None] = mapped_column(JSON)
     failure_reason: Mapped[str | None] = mapped_column(String(300))
@@ -117,7 +117,7 @@ class Wallet(Base):
     target_kobo: Mapped[int | None] = mapped_column(BigInteger)
     provider_reference: Mapped[str] = mapped_column(String(100), unique=True)
     provider_id: Mapped[str | None] = mapped_column(String(64))
-    provider_status: Mapped[str] = mapped_column(String(16), default="Pending")
+    provider_status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | active | failed
     account_number: Mapped[str | None] = mapped_column(String(20))
     bank_name: Mapped[str | None] = mapped_column(String(100))
     bank_code: Mapped[str | None] = mapped_column(String(10))

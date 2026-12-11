@@ -115,6 +115,8 @@ class PayScheduleIn(BaseModel):
 class IdentityIn(BaseModel):
     id_type: Literal["bvn", "nin"]
     id_number: str = Field(pattern=r"^\d{11}$")
+    country: str = Field("NG", pattern=r"^[A-Za-z]{2}$",
+                         description="ISO country code; picks the regional verification provider")
 
 
 class LivenessIn(BaseModel):
@@ -122,6 +124,8 @@ class LivenessIn(BaseModel):
 
 
 class KycStatusOut(BaseModel):
+    verification_status: Literal["pending", "in_review", "approved", "rejected"]
+    liveness_status: Literal["pending", "in_review", "approved", "rejected"]
     tier: int
     id_type: str | None
     id_last4: str | None
@@ -135,7 +139,7 @@ class KycStatusOut(BaseModel):
 class KycCheckOut(ORM):
     id: str
     check_type: str
-    status: str
+    status: str = Field(description="approved | rejected | error (provider unavailable, not an outcome)")
     id_last4: str | None
     summary: dict | None
     failure_reason: str | None
