@@ -91,6 +91,65 @@ class AuthSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Admin(Base):
+    """PaySplit staff. A separate table and token type: customer accounts can never reach the admin API."""
+
+    __tablename__ = "admins"
+
+    id: Mapped[str] = _id()
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    first_name: Mapped[str | None] = mapped_column(String(100))
+    last_name: Mapped[str | None] = mapped_column(String(100))
+    phone: Mapped[str | None] = mapped_column(String(20))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AdminSession(Base):
+    __tablename__ = "admin_sessions"
+
+    id: Mapped[str] = _id()
+    admin_id: Mapped[str] = mapped_column(ForeignKey("admins.id"), index=True)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AdminPasswordReset(Base):
+    __tablename__ = "admin_password_resets"
+
+    id: Mapped[str] = _id()
+    admin_id: Mapped[str] = mapped_column(ForeignKey("admins.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+class AdminRun(Base):
+    """An admin-initiated test salary pay-in and the split it produced."""
+
+    __tablename__ = "admin_runs"
+    __table_args__ = (UniqueConstraint("admin_id", "idempotency_key", name="uq_admin_run_key"),)
+
+    id: Mapped[str] = _id()
+    admin_id: Mapped[str] = mapped_column(ForeignKey("admins.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    amount_kobo: Mapped[int] = mapped_column(BigInteger)
+    reference: Mapped[str] = mapped_column(String(100), unique=True)  # provider reference of the pay-in
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    # submitted (sent, not yet confirmed) | confirmed (pay-in recorded) | failed
+    status: Mapped[str] = mapped_column(String(16), default="submitted")
+    pay_in_id: Mapped[str | None] = mapped_column(ForeignKey("pay_ins.id"))
+    cycle_id: Mapped[str | None] = mapped_column(ForeignKey("pay_cycles.id"))
+    error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _created()
+
+
 class EmailVerification(Base):
     """A 6-digit code emailed at sign-up (or on resend). Only a hash is stored; 5 tries per code."""
 
@@ -274,6 +333,7 @@ class PayIn(Base):
     provider_reference: Mapped[str] = mapped_column(String(150), unique=True)
     amount_kobo: Mapped[int] = mapped_column(BigInteger)
     sender_name: Mapped[str | None] = mapped_column(String(200))
+    is_test: Mapped[bool | None] = mapped_column(Boolean, default=False)  # admin-initiated test pay-in
     sender_account: Mapped[str | None] = mapped_column(String(20))
     sender_bank_code: Mapped[str | None] = mapped_column(String(10))
     cycle_id: Mapped[str | None] = mapped_column(ForeignKey("pay_cycles.id"), index=True)

@@ -103,6 +103,7 @@ def record_payin(db: Session, wallet: Wallet, credit: IncomingCredit) -> PayIn |
         sender_name=credit.sender_name,
         sender_account=credit.sender_account,
         sender_bank_code=credit.sender_bank_code,
+        is_test=credit.reference.startswith("admintest."),
     )
     db.add(payin)
     db.flush()
