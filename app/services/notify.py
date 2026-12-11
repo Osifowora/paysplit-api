@@ -20,7 +20,7 @@ sent_emails: list[dict] | None = None
 def _send_now(to: str, subject: str, text: str) -> None:
     s = get_settings()
     if not s.smtp_host or not s.smtp_password:
-        log.info("SMTP not configured; email to %s skipped: %s", to, subject)
+        log.info("SMTP not configured; email skipped", extra={"subject": subject})
         return
     msg = EmailMessage()
     msg["From"] = s.smtp_from
@@ -37,9 +37,9 @@ def _send_now(to: str, subject: str, text: str) -> None:
                 smtp.starttls(context=ssl.create_default_context())
                 smtp.login(s.smtp_username, s.smtp_password)
                 smtp.send_message(msg)
-        log.info("Email sent to %s: %s", to, subject)
+        log.info("Email sent", extra={"subject": subject})
     except Exception:  # email must never break a money flow
-        log.exception("Email to %s failed: %s", to, subject)
+        log.exception("Email failed", extra={"subject": subject})
 
 
 def send_email(to: str, subject: str, text: str) -> None:
