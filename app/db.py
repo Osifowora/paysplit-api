@@ -56,6 +56,13 @@ MIGRATIONS = [
     "UPDATE pay_cycles SET status = 'partially_completed' WHERE status = 'completed' AND id IN "
     "(SELECT cycle_id FROM payouts WHERE status IN ('skipped', 'failed', 'reversed'))",
     "UPDATE pay_cycles SET status = 'successful' WHERE status = 'completed'",
+    # 2026-12 (PRD): accounts that existed before email verification are treated as verified; Nigeria was
+    # the only market. Names are split from full_name for the new first/last fields.
+    "UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL "
+    "AND created_at < '2026-12-11 04:00:00'",
+    "UPDATE users SET country = 'NG' WHERE country IS NULL AND created_at < '2026-12-11 04:00:00'",
+    ("UPDATE users SET first_name = split_part(full_name, ' ', 1), "
+     "last_name = NULLIF(regexp_replace(full_name, '^\\S+\\s*', ''), '') WHERE first_name IS NULL", "postgresql"),
 ]
 
 

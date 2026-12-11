@@ -44,8 +44,12 @@ class User(Base):
     id: Mapped[str] = _id()
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    full_name: Mapped[str] = mapped_column(String(200))
-    phone: Mapped[str | None] = mapped_column(String(20))
+    full_name: Mapped[str] = mapped_column(String(200))  # "first last", used for the KYC name match
+    first_name: Mapped[str | None] = mapped_column(String(100))
+    last_name: Mapped[str | None] = mapped_column(String(100))
+    phone: Mapped[str | None] = mapped_column(String(20))  # international form, validated for the country
+    country: Mapped[str | None] = mapped_column(String(2))  # ISO code, picks the onboarding/KYC flow
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # KYC: 0 = unverified, 1 = identity (BVN/NIN) verified, 2 = identity + liveness
@@ -64,6 +68,10 @@ class User(Base):
     def expected_salary_day(self) -> int | None:
         return self.pay_day
 
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -80,6 +88,20 @@ class AuthSession(Base):
     last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EmailVerification(Base):
+    """A 6-digit code emailed at sign-up (or on resend). Only a hash is stored; 5 tries per code."""
+
+    __tablename__ = "email_verifications"
+
+    id: Mapped[str] = _id()
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
 
 
 class PasswordReset(Base):
